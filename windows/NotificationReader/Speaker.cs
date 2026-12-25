@@ -24,9 +24,10 @@ public sealed class Speaker : IDisposable
     readonly ManualResetEventSlim stop = new(false);
     readonly bool silent;
     int round;
+    string? problem;
 
-    /// <summary>Called from another thread when Windows cannot speak.</summary>
-    public event Action<string>? Failed;
+    /// <summary>Called from another thread with what is wrong when Windows cannot speak, and with null when it can again.</summary>
+    public event Action<string?>? VoiceChanged;
 
     /// <param name="silent">Does everything except playing the sound. Used for testing.</param>
     public Speaker(bool silent)
@@ -58,14 +59,22 @@ public sealed class Speaker : IDisposable
                 if (job.Round != Volatile.Read(ref round)) continue;
                 synth ??= NewVoice();
                 Speak(synth, job);
+                Report(null);
             }
             catch (Exception e)
             {
                 synth = null;
                 Log.Write("ERROR " + e.Message);
-                Failed?.Invoke("Windows could not play the voice. Check that a speaker and a Windows voice are available.");
+                Report("Windows could not play the voice. Check that a speaker and a Windows voice are available.");
             }
         }
+    }
+
+    void Report(string? now)
+    {
+        if (now == problem) return;
+        problem = now;
+        VoiceChanged?.Invoke(now);
     }
 
     static SpeechSynthesizer NewVoice()

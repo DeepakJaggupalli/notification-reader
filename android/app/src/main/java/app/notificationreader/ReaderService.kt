@@ -35,6 +35,7 @@ class ReaderService : NotificationListenerService() {
         super.onCreate()
         store = Store(this)
         speaker = Speaker(this)
+        speaker.onNoVoice = { store.last = "not read, because this phone's voice did not work. Tap Test voice to check it." }
     }
 
     override fun onDestroy() {

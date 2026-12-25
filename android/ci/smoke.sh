@@ -130,5 +130,15 @@ shot android-ready
 screen | grep -F 'Last notification: Shell' | grep -qF 'read aloud' || fail "the release app did not read the message"
 ok "release app read the message"
 never "release check" # message text is never written to the log
+
+# Without a working voice, the main screen says so.
+for engine in $(adb shell cmd package query-services --brief -a android.intent.action.TTS_SERVICE | tr -d '\r ' | grep / | cut -d/ -f1 | sort -u); do
+  echo "switching off the voice: $engine"; adb shell pm disable-user --user 0 "$engine" >/dev/null
+done
+post "-S messaging --conversation Family --message 'Ravi:nobody hears this' r2 x"
+for _ in $(seq 1 10); do screen | grep -F 'Last notification' | grep -qF 'voice did not work' && break; sleep 1; done
+shot android-no-voice
+screen | grep -F 'Last notification' | grep -qF 'voice did not work' || fail "the app does not say that the voice is missing"
+ok "a missing voice is reported"
 [ -z "$(crashes)" ] || fail "the release build crashed"
 echo "ALL PHONE CHECKS PASSED"

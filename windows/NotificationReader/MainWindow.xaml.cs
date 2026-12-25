@@ -38,7 +38,7 @@ public partial class MainWindow : Window
         UseTheme(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0);
         BuildMain();
         reader.Changed += Refresh;
-        speaker.Failed += message => Dispatcher.BeginInvoke(new Action(() => { voiceProblem = message; Refresh(); }));
+        speaker.VoiceChanged += problem => Dispatcher.BeginInvoke(new Action(() => { voiceProblem = problem; Refresh(); }));
         SystemEvents.UserPreferenceChanged += (_, e) =>
         {
             if (e.Category == UserPreferenceCategory.General) Dispatcher.BeginInvoke(new Action(() =>
@@ -115,11 +115,7 @@ public partial class MainWindow : Window
         slider.ValueChanged += (_, e) => { settings.Speed = (int)e.NewValue; speed.Text = $"Speed: {settings.Speed}%"; settings.Save(); };
         voice.Children.Add(slider);
         Action(voice, "Test voice", false, () =>
-        {
-            voiceProblem = null;
-            Refresh();
-            speaker.Say(new Announcement("WhatsApp", "Family", "Ravi", "This is how your messages will sound."), settings);
-        });
+            speaker.Say(new Announcement("WhatsApp", "Family", "Ravi", "This is how your messages will sound."), settings));
 
         var both = Card(Main, "Phone and laptop");
         Toggle(both, "My phone reads chat apps", "Turn this on while WhatsApp, Telegram and similar apps are read by your phone, so nothing is read twice.", settings.LeaveChats, v => settings.LeaveChats = v);

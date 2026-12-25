@@ -21,6 +21,7 @@ fun Context.testLog(s: String) {
 class Speaker(private val ctx: Context) {
     private enum class State { STARTING, READY, FAILED }
 
+    /** Called when the phone cannot say something. */
     var onNoVoice: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private val store = Store(ctx)
@@ -63,7 +64,10 @@ class Speaker(private val ctx: Context) {
             override fun onError(id: String?) {
                 ctx.testLog("ERROR $id")
                 // Often a voice that is not downloaded yet. Then at least say who wrote, with the default voice.
-                main.post { finished(id)?.let { speak(it, retry = false, otherVoices = false) } }
+                main.post {
+                    val other = finished(id)
+                    if (other != null) speak(other, retry = false, otherVoices = false) else onNoVoice?.invoke()
+                }
             }
         })
         state = State.READY
