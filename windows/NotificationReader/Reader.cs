@@ -10,7 +10,7 @@ using Windows.UI.Notifications.Management;
 
 namespace NotificationReader;
 
-/// <summary>Looks at the Windows notification centre every second and reads what is new.</summary>
+/// <summary>Looks at the Windows notification centre every two seconds and reads what is new.</summary>
 public sealed class Reader : IDisposable
 {
     sealed record Note(string App, string Title, string Text, bool IsChat);
@@ -18,7 +18,8 @@ public sealed class Reader : IDisposable
     readonly Settings settings;
     readonly Speaker speaker;
     readonly Repeats repeats = new(TimeSpan.FromMinutes(10));
-    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    /// <summary>Windows only reports changes to apps from its store, so this app has to look by itself.</summary>
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     /// <summary>Notifications already dealt with. Null until the first look.</summary>
     HashSet<uint>? known;
     bool busy, locked;
@@ -72,7 +73,6 @@ public sealed class Reader : IDisposable
     {
         var listener = UserNotificationListener.Current;
         var access = listener.GetAccessStatus();
-        if (known == null) Log.Write("ACCESS " + access);
         if (access == UserNotificationListenerAccessStatus.Unspecified) access = await listener.RequestAccessAsync();
         if (access != UserNotificationListenerAccessStatus.Allowed)
         {
@@ -97,13 +97,13 @@ public sealed class Reader : IDisposable
         var remembered = Remember(note);
         if (!note.IsChat && repeats.Seen($"{note.App}|{note.Title}|{note.Text}", DateTime.UtcNow))
         {
-            Log.Write("SKIP repeat");
+            Log.Write($"SKIP {note.App}: repeat");
             if (remembered) settings.Save();
             return;
         }
         var why = QuietReason(note);
         Last = $"{note.App}, {DateTime.Now:t}: " + (why == null ? "read aloud" : "not read, because " + why);
-        if (why == null) Say(note); else Log.Write("SKIP " + why);
+        if (why == null) Say(note); else Log.Write($"SKIP {note.App}: {why}");
         if (remembered) settings.Save();
         Changed?.Invoke();
     }

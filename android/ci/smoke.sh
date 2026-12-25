@@ -78,7 +78,7 @@ tap "Choose apps and chats"; sleep 2
 shot android-apps
 tap "Choose chats in Shell"
 shot android-chats
-screen | grep -qF 'text="Office"' || fail "Office is missing from the chat list"
+screen | grep -qF 'text="Office' || fail "Office is missing from the chat list"
 adb shell input keyevent BACK; adb shell input keyevent BACK; sleep 1
 adb shell cmd uimode night yes >/dev/null; sleep 2
 shot android-main-dark

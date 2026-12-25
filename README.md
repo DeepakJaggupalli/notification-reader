@@ -29,6 +29,7 @@ The phone app can also be installed by opening `notification-reader.apk` on the 
 ## What it cannot read
 
 - Text that an app leaves out of its notification, such as "2 new messages".
+- Messages that Android 15 and newer hide from other apps because they look like codes.
 - Chats that are muted, and usually the chat that is open on the screen.
 - Ongoing items such as music players and downloads.
 

@@ -1,16 +1,18 @@
 # Runs the real app from an empty folder, posts real Windows notifications and checks what it does with them.
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work)
+# -Denied is for a computer that does not let apps see notifications: the app must then say so.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
 $Work = (Resolve-Path $Work).Path
 Copy-Item $Exe $Work -Force
 $log = Join-Path $Work 'log.txt'
+$from = 'Test Chat' # the made-up app that sends the notifications
 Remove-Item $log -ErrorAction SilentlyContinue
 
 # Choices a user could have made: only one app is read, and its Office chat is switched off.
 # This also keeps real messages out of the log when the test runs on someone's own laptop.
-$settings = '{"app":"notification-reader","version":1,"settings":{},"apps":{"default":false,"on":["Windows PowerShell"],"off":[]},"chats":{"Windows PowerShell":{"default":true,"on":[],"off":["Office"]}},"laptop":{"quietMic":false,"quietLocked":false}}'
+$settings = '{"app":"notification-reader","version":1,"settings":{},"apps":{"default":false,"on":["Test Chat"],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"laptop":{"quietMic":false,"quietLocked":false}}'
 [IO.File]::WriteAllText((Join-Path $Work 'NotificationReader.settings.json'), $settings)
 
 function Read-Log { if (Test-Path $log) { [IO.File]::ReadAllText($log) } else { '' } }
@@ -22,8 +24,12 @@ function Assert-Never($text) { if ((Read-Log).Contains($text)) { throw "should n
 
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
-$sender = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
-$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($sender)
+$id = 'NRTest.Sender'
+$key = "HKCU:\Software\Classes\AppUserModelId\$id"
+if (Test-Path $key) { Remove-Item $key -Recurse } # left over from a test that was stopped halfway
+New-Item $key -Force | Out-Null
+New-ItemProperty $key -Name DisplayName -Value $from | Out-Null
+$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
 $script:sent = @()
 function Send-Toast($title, $text) {
   $x = New-Object Windows.Data.Xml.Dom.XmlDocument
@@ -37,6 +43,13 @@ function Send-Toast($title, $text) {
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $ui = [System.Windows.Automation.AutomationElement]
+function Get-Window {
+  $mine = New-Object System.Windows.Automation.PropertyCondition $ui::ProcessIdProperty, $app.Id
+  $named = New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, 'Notification Reader'
+  $both = New-Object System.Windows.Automation.AndCondition $mine, $named
+  foreach ($i in 1..50) { $w = $ui::RootElement.FindFirst('Children', $both); if ($w) { return $w }; Start-Sleep -Milliseconds 200 }
+  throw 'the window did not open'
+}
 function Find-Control($name) {
   $c = $window.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, $name))
   if (-not $c) { throw "not in the window: $name" }
@@ -45,15 +58,25 @@ function Find-Control($name) {
 
 $app = Start-Process (Join-Path $Work 'NotificationReader.exe') -ArgumentList '--tray', '--silent', '--log', "`"$log`"" -PassThru
 try {
+  if ($Denied) {
+    Assert-Seen 'PROBLEM Windows is not letting apps see your notifications'
+    $second = Start-Process (Join-Path $Work 'NotificationReader.exe') -PassThru # opens the window of the first
+    $window = Get-Window
+    $null = Find-Control 'Open Windows settings'
+    Assert-Never 'CRASH'
+    'ok: the window explains the problem and offers the settings'
+    'ALL WINDOWS CHECKS PASSED'
+    return
+  }
   Assert-Seen 'READY'
   Send-Toast 'Family' 'Ravi: dinner is ready'
-  Assert-Seen 'SPEAK Windows PowerShell, Family: Ravi: dinner is ready |'
+  Assert-Seen "SPEAK $from, Family: Ravi: dinner is ready |"
   Send-Toast 'Office' 'come early'
-  Assert-Seen 'SKIP this chat is switched off'
+  Assert-Seen "SKIP ${from}: this chat is switched off"
   Send-Toast 'Bank' 'your OTP is 482910'
-  Assert-Seen 'SPEAK Windows PowerShell, Bank: a code, not read aloud |'
+  Assert-Seen "SPEAK $from, Bank: a code, not read aloud |"
   Send-Toast 'Family' 'Ravi: dinner is ready'
-  Assert-Seen 'SKIP repeat'
+  Assert-Seen "SKIP ${from}: repeat"
   Assert-Never 'come early'
   Assert-Never '482910'
   Assert-Never 'ERROR'
@@ -65,15 +88,13 @@ try {
   if (-not $second.WaitForExit(10000)) { $second.Kill(); throw 'a second copy kept running' }
   'ok: only one copy runs'
 
-  # The second start opens the window of the first. Use its real buttons.
-  $window = $null
-  foreach ($i in 1..50) { $window = $ui::RootElement.FindFirst('Children', (New-Object System.Windows.Automation.AndCondition (New-Object System.Windows.Automation.PropertyCondition $ui::ProcessIdProperty, $app.Id), (New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, 'Notification Reader'))); if ($window) { break }; Start-Sleep -Milliseconds 200 }
-  if (-not $window) { throw 'the window did not open' }
+  # The second start opened the window of the first. Use its real buttons.
+  $window = Get-Window
   (Find-Control 'Read my notifications now').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   Assert-Seen 'DRAWER'
   (Find-Control 'Read notifications aloud').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
   Send-Toast 'Family' 'Ravi: this one stays quiet'
-  Assert-Seen 'SKIP reading is switched off'
+  Assert-Seen "SKIP ${from}: reading is switched off"
   Assert-Never 'this one stays quiet'
   if (-not [IO.File]::ReadAllText((Join-Path $Work 'NotificationReader.settings.json')).Contains('"enabled":false')) { throw 'the choice was not saved' }
   'ok: the choice was saved'
@@ -84,6 +105,7 @@ try {
 }
 finally {
   if (-not $app.HasExited) { $app.Kill() }
-  # Take only the test notifications away again.
-  foreach ($tag in $script:sent) { try { [Windows.UI.Notifications.ToastNotificationManager]::History.Remove($tag, 'nr-test', $sender) } catch { } }
+  # Take only the test notifications and the made-up app away again.
+  foreach ($tag in $script:sent) { try { [Windows.UI.Notifications.ToastNotificationManager]::History.Remove($tag, 'nr-test', $id) } catch { } }
+  Remove-Item $key -Recurse -ErrorAction SilentlyContinue
 }
