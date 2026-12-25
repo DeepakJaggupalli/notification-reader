@@ -29,7 +29,11 @@ class Speaker(private val ctx: Context) {
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-        .setAudioAttributes(attrs).build()
+        .setAudioAttributes(attrs)
+        .setOnAudioFocusChangeListener({ change ->
+            // Another app took the sound. Only a call stops the reading, and it can take a moment to show.
+            if (change < 0) for (ms in longArrayOf(100, 600, 2000)) main.postDelayed(::stopInCall, ms)
+        }, main).build()
     private val waiting = ArrayList<Announcement>()
     /** What is now spoken with the voice of another language, by its number. */
     private val foreign = HashMap<String, Announcement>()
@@ -94,6 +98,12 @@ class Speaker(private val ctx: Context) {
         if (ok) { pending++; if (tag != null) foreign[id] = a; return }
         // The voice engine stopped, for example because it was updated. Start it again once.
         if (retry) { tts.shutdown(); waiting.add(a); tts = start() } else onNoVoice?.invoke()
+    }
+
+    private fun stopInCall() {
+        if (pending == 0 || audio.mode == AudioManager.MODE_NORMAL) return
+        ctx.testLog("STOPPED by a call")
+        stop()
     }
 
     fun stop() {

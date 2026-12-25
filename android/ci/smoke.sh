@@ -83,6 +83,18 @@ log | grep -F "Sita in Family" || true
 ok "a Telugu message is heard while offline"
 adb shell svc wifi enable; adb shell svc data enable
 
+# A call stops the voice at once, and nothing is read while it lasts.
+post "-S bigtext -t Story a3 '$(printf 'and then they walked a little further %.0s' $(seq 1 20))'"
+wait_for "SPEAK Shell, Story"
+sleep 1
+adb emu gsm call 5550100 >/dev/null
+wait_for "STOPPED by a call"
+post "-S messaging --conversation Family --message 'Ravi:are you free' t6 x"
+wait_for "SKIP you were in a call"
+shot android-call
+adb emu gsm cancel 5550100 >/dev/null; sleep 3
+never "are you free"
+
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
 shot android-main
 tap "Read my notifications now"

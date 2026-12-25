@@ -41,7 +41,11 @@ public sealed class Reader : IDisposable
 
     void OnSession(object sender, SessionSwitchEventArgs e)
     {
-        if (e.Reason == SessionSwitchReason.SessionLock) locked = true;
+        if (e.Reason == SessionSwitchReason.SessionLock)
+        {
+            locked = true;
+            if (settings.QuietLocked) speaker.Stop();
+        }
         else if (e.Reason == SessionSwitchReason.SessionUnlock) locked = false;
     }
 
