@@ -1,8 +1,6 @@
 package app.notificationreader
 
 import android.app.AlertDialog
-import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
@@ -27,7 +25,6 @@ class MainActivity : Page() {
     private lateinit var recent: Button
     private lateinit var pause: Button
     private lateinit var apps: TextView
-    private val listener by lazy { ComponentName(this, ReaderService::class.java) }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -42,9 +39,8 @@ class MainActivity : Page() {
         status = top.line("")
         last = top.line("")
         setup = listOf(
-            top.action(button("Allow notification access", primary = true) {
-                open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            }),
+            top.action(button("Allow notification access", primary = true) { if (store.agreed) openAccess() else agree() })
+        ) + if (resources.getBoolean(R.bool.play)) emptyList() else listOf(
             top.line("Does Android say this is a restricted setting? Open App info, tap the three dots at the top, choose Allow restricted settings, then come back and try again."),
             top.action(button("Open App info") {
                 open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -65,11 +61,16 @@ class MainActivity : Page() {
         for (page in SettingsActivity.PAGES) settings.row(page.title, page.about) {
             startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", page.title))
         }
+        settings.row("Privacy policy", "This app has no internet permission. The voice app of your phone gets the words to speak.") {
+            startActivity(Intent(this, PrivacyActivity::class.java))
+        }
 
-        col.line("Your messages stay on this phone. This app has no internet permission.").setPadding(dp(4), dp(20), dp(4), 0)
         // Keeps the last line current while this screen is open.
         store.watch { if (it == "last") runOnUiThread(::refresh) }
+        if (!store.agreed && b == null) agree()
     }
+
+    private fun agree() = startActivity(Intent(this, AgreeActivity::class.java))
 
     private fun choosePause() {
         fun inMinutes(m: Int) = System.currentTimeMillis() + m * 60_000L
@@ -84,7 +85,7 @@ class MainActivity : Page() {
         AlertDialog.Builder(this).setTitle("Pause for how long?")
             .setItems(choices.map { it.first }.toTypedArray()) { _, i ->
                 store.pausedUntil = choices[i].second
-                ReaderService.current?.stopSpeaking()
+                ReaderService.current?.pause()
                 refresh()
             }.show()
     }
@@ -101,11 +102,14 @@ class MainActivity : Page() {
     }
 
     private fun refresh() {
-        val allowed = getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener)
-        if (allowed && ReaderService.current == null) NotificationListenerService.requestRebind(listener)
+        val access = accessAllowed()
+        val allowed = access && store.agreed
+        if (access && ReaderService.current == null) NotificationListenerService.requestRebind(listener)
         val noSound = getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC) == 0
         val rule = store.rule(Store.APPS)
+        enabled.isEnabled = store.agreed
         status.text = when {
+            !store.agreed -> "Reading is off. Tap the button to see what this app does with your notifications."
             !allowed -> "Android has to allow this app to see your notifications. Tap the button and switch on Notification Reader."
             !store.enabled -> "Reading is switched off."
             store.paused -> "Paused until ${DateFormat.getTimeFormat(this).format(Date(store.pausedUntil))}."

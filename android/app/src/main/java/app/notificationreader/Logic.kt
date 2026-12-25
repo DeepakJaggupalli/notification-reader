@@ -15,7 +15,9 @@ data class Announcement(
     /** Goes before everything else that waits. */
     val important: Boolean = false,
     /** Someone is calling now: the sender. The app is empty for normal phone calls. */
-    val isCall: Boolean = false
+    val isCall: Boolean = false,
+    /** The numbers of the messages this stands for, to find them again in the list of what came in. */
+    val ids: List<Int> = emptyList()
 )
 
 /** How the user wants things to be said. say holds words that are said in another way. */
@@ -34,13 +36,14 @@ data class Rule(
     }
 }
 
-/** Remembers recent alerts, so the same alert posted again and again is read once. */
+/** Remembers recent alerts, so the same alert posted again and again is read once. It keeps a number for each, not the text. */
 class Repeats(private val windowMs: Long = 10 * 60_000L) {
-    private val last = HashMap<String, Long>()
+    private val last = HashMap<Int, Long>()
     fun seen(key: String, now: Long): Boolean {
         last.values.removeAll { now - it > windowMs }
-        return last.put(key, now) != null
+        return last.put(key.hashCode(), now) != null
     }
+    fun clear() = last.clear()
 }
 
 /** Notices that the phone is shaken: strong moves to and fro, quickly after each other. */
@@ -289,7 +292,7 @@ object Logic {
         val more = queue.filter(::same)
         if (more.size < 3) return a
         queue.removeAll(more)
-        return a.copy(sender = "", text = "${more.size + 1} messages", nameOnly = false, hidden = false)
+        return a.copy(sender = "", text = "${more.size + 1} messages", nameOnly = false, hidden = false, ids = a.ids + more.flatMap { it.ids })
     }
 
     /** The line with the name. Phones do not agree on which one that is. */

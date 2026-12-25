@@ -1,11 +1,19 @@
 #!/bin/bash
 # Runs on a virtual phone: posts real notifications and checks what is spoken and what is not.
 # Usage: smoke.sh DEBUG_APK RELEASE_APK PART
-# The parts reading, calls, screens and release do not need each other, so each can run on a phone of its own.
+# The parts reading, calls, screens, release and play do not need each other, so each can run on a phone of its own.
 set -e
 PKG=app.notificationreader
 SHOTS=${SHOTS:-shots}; mkdir -p "$SHOTS"
 
+# Now and then a virtual phone never answers a command. Then it gets the command once more.
+adb() {
+  local code=0
+  timeout 100 adb "$@" || code=$?
+  [ $code = 124 ] || return $code
+  echo "no answer to: adb $*" >&2
+  timeout 100 adb "$@"
+}
 log()      { adb logcat -d -v raw -s NotifReader:I; }
 crashes()  { adb logcat -d -s AndroidRuntime:E ActivityManager:E | grep -E "Process: $PKG|ANR in $PKG" || true; }
 fail()     { echo "FAILED: $1"; echo "--- log"; log; adb logcat -d -s AndroidRuntime:E | tail -40; adb exec-out screencap -p > "$SHOTS/failed.png"; exit 1; }
@@ -19,13 +27,13 @@ post()     { adb shell "cmd notification post $1" >/dev/null; }
 say()      { post "-S messaging --conversation '$1' --message '$2' t$((++N)) x"; }
 story()    { post "-S bigtext -t Story s$((++N)) 'Part $N. $(printf 'and then they walked a little further %.0s' $(seq 1 10))'"; wait_for "Story: Part $N."; }
 fake()     { adb shell am broadcast -n $PKG/.FakeChat "$@" >/dev/null; }
-open()     { adb shell am start -W -n $PKG/."$1" >/dev/null; sleep 2; }
+open()     { adb shell am start -W --activity-clear-task -n $PKG/."$1" >/dev/null; sleep 2; }
 back()     { adb shell input keyevent BACK; sleep 1; }
 screen()   { for _ in 1 2 3 4 5; do adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml | tr '>' '\n' && return; sleep 1; done; }
 place()    { screen | grep -E "(text|content-desc)=\"$1" | head -1 | grep -o 'bounds="[^"]*"' | tr -c '0-9\n' ' ' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}'; }
 tap() {
   local xy
-  for _ in 1 2 3 4; do
+  for _ in $(seq 1 10); do
     xy=$(place "$1"); [ -n "$xy" ] && break
     adb shell input swipe 500 1500 500 700 300; sleep 1 # it may be further down
   done
@@ -35,7 +43,20 @@ tap() {
 shown()    { for _ in $(seq 1 10); do screen | grep -F "$1" | grep -qF "$2" && return; sleep 1; done; return 1; }
 phone()    { for _ in $(seq 1 30); do adb shell dumpsys telephony.registry | grep -q "mCallState=$1" && break; sleep 0.5; done; sleep 2; } # 0: no call, 2: answered
 shot()     { adb exec-out screencap -p > "$SHOTS/$1.png"; }
+bounds()   { screen | grep "$1" | head -1 | grep -o 'bounds="[^"]*"' | tr -c '0-9\n' ' '; }
+# From Android 15 on, a page lies behind the bars of the phone, so it has to leave room for them itself.
+room() {
+  [ "$SDK" -ge 35 ] || return 0
+  local top bottom height first last
+  read -r top bottom <<< "$(log | grep -o 'BARS .*' | tail -1 | cut -d' ' -f2-)"
+  height=$(adb shell wm size | tail -1 | grep -oE '[0-9]+x[0-9]+' | cut -dx -f2)
+  first=$(bounds "text=\"$1\"" | awk '{print $2}'); last=$(bounds 'class="android.widget.ScrollView"' | awk '{print $4}')
+  echo "bars $top $bottom of $height, page from $first to $last"
+  [ "${top:-0}" -gt 0 ] && [ "${first:-0}" -ge "$top" ] && [ "${last:-99999}" -le $((height - bottom)) ] || fail "the page lies under the bars: $1"
+  ok "room for the bars: $1"
+}
 N=0
+SDK=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 
 # On a slow virtual phone other apps can hang. Their message must not cover this app. Its own faults are found in the log.
 adb shell settings put global hide_error_dialogs 1
@@ -50,7 +71,7 @@ test_build() {
 <map>
   <set name="chats:Shell.off"><string>Office</string></set>
   <set name="important:Shell"><string>Mom</string></set>
-  <string name="words">urgent</string><string name="skip">big sale</string>
+  <boolean name="agreed" value="true" /><string name="words">urgent</string><string name="skip">big sale</string>
   <boolean name="remind" value="true" /><boolean name="catchUp" value="true" /><boolean name="shake" value="true" />
 </map>
 XML
@@ -65,6 +86,9 @@ XML
 
 # What is spoken, what is skipped, and what is said later.
 reading() {
+  # The rules of Android 17 for sound in the background, also for apps that were not made for them yet.
+  [ "$SDK" -lt 37 ] || adb shell cmd audio set-enable-hardening enable
+  fake --es plays music
   say Family "Ravi:dinner is ready"
   wait_for "SPEAK Shell, Ravi in Family: dinner is ready -> true"
   # A chat app sends all older messages again with every new one. Each must be read once, and the chat is named once.
@@ -114,6 +138,24 @@ reading() {
 
   wait_for "DONE" # the voice engine really played something to the end
   never "ERROR"
+  if [ "$SDK" = 35 ]; then # Android 15 does not let an app in the background make the music quieter, so the music stops while it speaks
+    wait_for "MUSIC stopped"
+    for _ in $(seq 1 60); do [ "$(count "MUSIC stopped")" = "$(count "MUSIC goes on")" ] && break; sleep 0.5; done # after the last message
+    [ "$(count "MUSIC stopped")" = "$(count "MUSIC goes on")" ] || fail "the music did not go on"
+    # When the voice stops and at once says something else, the music has to wait.
+    story; played=$(count "MUSIC goes on")
+    fake --es read now; wait_for "DRAWER"; sleep 3
+    [ "$(count "MUSIC goes on")" = "$played" ] || fail "the music plays over the voice"
+    fake --es read stop; more "MUSIC goes on" "$played"
+    # The user starts a video while it speaks. Then the video goes on afterwards, and the music from before stays off.
+    story; played=$(count "MUSIC goes on")
+    fake --es plays video; fake --es read now; more "VIDEO stopped" 0
+    fake --es read stop; more "VIDEO goes on" 0
+    [ "$(count "MUSIC goes on")" = "$played" ] || fail "the old music plays over the video"
+  else
+    never "FOCUS false" # music gets quieter
+    never "MUSIC stopped"
+  fi
 
   # Telugu must give a sound even when that voice was never downloaded and the phone is offline.
   adb shell svc wifi disable; adb shell svc data disable; sleep 3
@@ -126,9 +168,11 @@ reading() {
 
 # Callers, and stopping the voice.
 calls() {
+  fake --es plays music
   story
   adb emu gsm call 5550100 >/dev/null
   wait_for "SPEAK A number ending in 0 1 0 0 is calling -> true"
+  wait_for "MISSED 1, because a call started" # the story was cut off
   say Family "Ravi:are you free"
   wait_for "SKIP you were in a call"
   shot android-call
@@ -136,8 +180,11 @@ calls() {
   adb shell input keyevent CALL; phone 2
   answered=$(count "is calling"); sleep 7
   times "$answered" "is calling"
+  never "MUSIC goes on"
   adb emu gsm cancel 5550100 >/dev/null; phone 0
+  more "MUSIC goes on" 0 # it had to stop for the name of the caller
   never "are you free"
+  played=$(count "MUSIC goes on")
   for _ in 1 2 3 4 5; do
     fake --es call start; sleep 2
     [ "$(count "SKIP call: you were in a call")" -gt "${busy:-0}" ] || break
@@ -145,7 +192,13 @@ calls() {
     fake --es call end; sleep 4
   done
   wait_for "SPEAK Ravi is calling on Notification Reader -> true"
+  if [ "$SDK" = 35 ]; then
+    sleep 4
+    [ "$(count "MUSIC stopped")" -gt "$played" ] || fail "the music was not stopped for the caller"
+    [ "$(count "MUSIC goes on")" = "$played" ] || fail "the music plays while it rings"
+  fi
   fake --es call end; sleep 2 # the caller gave up
+  [ "$SDK" != 35 ] || more "MUSIC goes on" "$played"
   over=$(count "Ravi is calling"); sleep 7
   times "$over" "Ravi is calling"
 
@@ -154,6 +207,14 @@ calls() {
   for _ in 1 2 3 4; do adb emu sensor set acceleration 26:0:9.8 >/dev/null; sleep 0.1; adb emu sensor set acceleration -26:0:9.8 >/dev/null; sleep 0.1; done
   adb emu sensor set acceleration 0:9.77:0.813 >/dev/null
   wait_for "STOPPED by shaking"
+
+  # The user calls somebody while it speaks.
+  story; before=$(count "STOPPED by a call")
+  adb shell am start -a android.intent.action.CALL -d tel:5550100 >/dev/null
+  more "STOPPED by a call" "$before"
+  more "MISSED 1, because a call started" 1
+  shot android-calling
+  adb emu gsm cancel 5550100 >/dev/null; phone 0
 }
 
 # Every page and every button.
@@ -163,12 +224,14 @@ screens() {
   wait_for "are you free -> true"
   open MainActivity
   shot android-main
+  room "Notification Reader"
   tap "Read my notifications now"
   wait_for "DRAWER"
   more "are you free -> true" 1 # read again when asked
   tap "Stop talking"
   tap "Apps and chats"; sleep 2
   shot android-apps
+  room "Apps and chats"
   tap "Choose chats in Shell"
   screen | grep -qF 'text="Office' || fail "Office is missing from the chat list"
   tap "Family is important"
@@ -202,18 +265,22 @@ screens() {
   tap "Help and updates"
   shot android-help
   back
+  story
   tap "Pause"
   tap "30 minutes"
+  wait_for "MISSED 1, because you paused it"
   say Family "Ravi:shall we go"
   wait_for "SKIP you paused it"
   shot android-paused
   tap "Go on reading"
+  say Family "Sita:భోజనం సిద్ధం, சாப்பாடு தயார்" # tall letters
   fake --ei step 5; sleep 2
   tap "Recent"
   shot android-recent
   tap "Read what I missed"
-  wait_for "you are busy -> true"
-  wait_for "shall we go -> true"
+  # The two stories that were cut off come first and in between.
+  wait_for "you are busy -> true" 200
+  wait_for "shall we go -> true" 200
   tap "Reply"
   tap "On my way"
   shot android-reply
@@ -240,6 +307,26 @@ screens() {
   tap "Reply"
   shot android-reply-dark
   adb shell cmd uimode night no >/dev/null
+
+  # The other kind of bar at the bottom, and a phone lying on its side.
+  adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton >/dev/null 2>&1 || true; sleep 4
+  open MainActivity
+  room "Notification Reader"
+  shot android-main-buttons
+  adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 3
+  shot android-main-side
+  adb shell settings put system user_rotation 0; sleep 2
+
+  # Taking the yes back deletes everything and stops the reading.
+  tap "Privacy policy"
+  shot android-privacy
+  tap "Delete everything and stop"
+  tap 'Delete"'
+  sleep 2; open MainActivity
+  shown 'Reading is off' 'what this app does' || screen | grep -qF 'Before you start' || fail "it does not say that the reading is off"
+  adb shell run-as $PKG cat shared_prefs/settings.xml | grep -qE 'Family|Office|urgent' && fail "the stored names are still there"
+  say Family "Ravi:nobody may read this"; sleep 3
+  never "nobody may read this"
 }
 
 # The app that people install.
@@ -248,11 +335,27 @@ release() {
   adb logcat -c
   if adb shell dumpsys package $PKG | grep -q 'android.permission.INTERNET'; then fail "the release app asks for internet"; fi
   ok "no internet permission"
+  # The same command the USB installer uses. Nothing may be read before the user said yes in the app.
+  adb shell cmd notification allow_listener $PKG/$PKG.ReaderService; sleep 3
   open MainActivity
   shot android-first-start
-  screen | grep -qF 'Allow notification access' || fail "the first screen does not ask for access"
-  # The same command the USB installer uses.
-  adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
+  screen | grep -qF 'Before you start' || fail "the first screen does not tell what the app does"
+  say Family "Ravi:too early"; sleep 3
+  tap "Privacy policy"
+  screen | grep -qF 'sends nothing to its developer' || fail "the privacy policy is not shown"
+  back
+  tap "Not now"
+  shot android-not-now
+  shown 'Reading is off' 'what this app does' || fail "it does not say that the reading is off"
+  screen | grep -qF 'Last notification' && fail "it read a notification before the yes"
+  adb shell cmd notification disallow_listener $PKG/$PKG.ReaderService; sleep 1
+  tap "Allow notification access"
+  tap "Agree"; sleep 2
+  shot android-access
+  adb shell dumpsys activity activities | grep -E 'ResumedActivity' | head -1 | grep -q 'com.android.settings' || fail "the page of Android did not open"
+  ok "the user has to say yes first"
+  adb shell cmd notification allow_listener $PKG/$PKG.ReaderService; sleep 1
+  back
   for try in 1 2 3; do # what comes before the app is connected is not new
     sleep 3; say Family "Ravi:release check $try"; sleep 3
     adb shell input keyevent HOME; sleep 2; open MainActivity
@@ -263,6 +366,15 @@ release() {
   ok "release app read the message"
   never "release check" # message text is never written to the log
 
+  # Every page opens. This build is made smaller than the one for the other parts, and that must not break anything.
+  for page in "Apps and chats" "What you hear" "Quiet times" "Voice" "Phone and laptop" "Help and updates" "Privacy policy" "Recent"; do
+    open MainActivity; tap "$page"; sleep 1
+    [ -z "$(crashes)" ] || fail "the page $page crashed"
+    screen | grep -qF 'content-desc="Back"' || fail "the page $page did not open"
+  done
+  open MainActivity
+  ok "every page opens"
+
   # Without a working voice, the main screen says so.
   for engine in $(adb shell cmd package query-services --brief -a android.intent.action.TTS_SERVICE | tr -d '\r ' | grep / | cut -d/ -f1 | sort -u); do
     echo "switching off the voice: $engine"; adb shell pm disable-user --user 0 "$engine" >/dev/null
@@ -270,11 +382,29 @@ release() {
   say Family "Ravi:nobody hears this"
   shown 'Last notification' 'voice did not work' || fail "the app does not say that the voice is missing"
   shot android-no-voice
+  tap "Recent"
+  shown 'Not read' 'voice did not work' || fail "the list says that it was read"
   ok "a missing voice is reported"
 }
 
+# The edition for Google Play, made from its bundle: the same app, without the way to downloads outside of the Play Store.
+play() {
+  release "$1"
+  open MainActivity
+  tap "Help and updates"
+  tap "New versions" # scrolls down to it
+  shot android-play-help
+  screen | grep -qF 'You have version' || fail "the version is missing"
+  screen | grep -qF 'Look for updates' && fail "it leads to downloads outside of the Play Store"
+  ok "no way to downloads outside of the Play Store"
+}
+
+# Now and then the crash reporter of the virtual phone stays when the phone is gone, and the job waits for it without an end.
+# https://github.com/ReactiveCircus/android-emulator-runner/issues/385
+[ -z "$CI" ] || setsid nohup bash -c 'while pgrep qemu-system; do sleep 3; done; sleep 10; pkill crashpad' >/dev/null 2>&1 </dev/null &
+
 echo "=== $3"
-[ "$3" = release ] || test_build "$1"
+[ "$3" = release ] || [ "$3" = play ] || test_build "$1"
 "$3" "$2"
 [ -z "$(crashes)" ] || fail "the app crashed"
 # Android 17 silences sound in the background and does not tell the app. Only Android's own list shows it. Android 16 only writes what it "would" do.

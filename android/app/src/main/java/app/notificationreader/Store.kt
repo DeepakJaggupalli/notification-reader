@@ -29,6 +29,10 @@ class Store(ctx: Context) {
         .putBoolean("$key.default", r.default).putStringSet("$key.on", r.on).putStringSet("$key.off", r.off).apply()
 
     val enabled get() = flag(ENABLED, true)
+    /** The user read what this app does with notifications and said yes. Nothing is read before that. */
+    val agreed get() = flag(AGREED, false)
+    /** Deletes every choice, every name and the yes. */
+    fun forget() = p.edit().clear().apply()
     fun appOn(app: String) = rule(APPS).isOn(app)
     fun chatOn(app: String, chat: String) = rule(CHATS + app).isOn(chat) || isImportant(app, chat)
     fun isImportant(app: String, chat: String) = chat in names(IMPORTANT + app)
@@ -101,6 +105,7 @@ class Store(ctx: Context) {
 
     companion object {
         const val ENABLED = "enabled"
+        const val AGREED = "agreed"
         const val APPS = "apps"
         const val CHATS = "chats:"
         const val IMPORTANT = "important:"
@@ -162,13 +167,18 @@ object Transfer {
         val s = o.getJSONObject("settings")
         val chats = o.optJSONObject("chats") ?: JSONObject()
         val important = o.optJSONObject("important") ?: JSONObject()
+        val typed = o.optJSONObject("typed") ?: JSONObject()
         return Data(
             Store.FLAGS.associate { (k, d) -> k to s.optBoolean(k, d) },
             Store.NUMBERS.associate { (k, d) ->
                 k to s.optInt(k, d).coerceIn(Store.range(k))
             },
             rule(o.optJSONObject("apps")),
-            chats.keys().asSequence().toList().associateWith { rule(chats.optJSONObject(it)) },
+            chats.keys().asSequence().toList().associateWith { app ->
+                val r = rule(chats.optJSONObject(app))
+                // The laptop also reads the names typed there, unless it reads every chat. Here they are chats that are switched on.
+                if (r.default) r else r.copy(on = r.on + Logic.words(typed.optString(app)))
+            },
             important.keys().asSequence().toList().associateWith { names(important, it) },
             listOf("words", "skip", "say").filter(o::has).associateWith(o::getString)
         )

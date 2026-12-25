@@ -2,7 +2,7 @@ name: Build
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths-ignore: ['*.md', 'docs/**', 'tools/*.md'] # not the privacy policy, which is also a page in the app
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.11.1' }
+        with: { gradle-version: '8.13' }
       - run: gradle -p android --no-daemon testDebugUnitTest
 
   android-apps:
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.11.1' }
+        with: { gradle-version: '8.13' }
       - env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -37,12 +37,24 @@ jobs:
         run: |
           echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
           gradle -p android --no-daemon assembleDebug assembleRelease
-          rm "$KEYSTORE_PATH"
-          mkdir apks
+          mkdir apks bundle
           cp android/app/build/outputs/apk/debug/app-debug.apk apks/debug.apk
           cp android/app/build/outputs/apk/release/app-release.apk apks/notification-reader.apk
+          # The edition for Google Play, and an app made from it the way Google Play does it, to test it.
+          PLAY=1 gradle -p android --no-daemon bundleRelease
+          cp android/app/build/outputs/bundle/release/app-release.aab bundle/notification-reader.aab
+          jarsigner -verify bundle/notification-reader.aab | grep 'jar verified'
+          curl -sSfLo bundletool.jar https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  bundletool.jar" | sha256sum -c
+          keytool -genkeypair -keystore test.p12 -storepass testtest -alias test -keyalg RSA -dname CN=Test 2>/dev/null
+          java -jar bundletool.jar build-apks --mode=universal --bundle=bundle/notification-reader.aab --output=play.apks --ks=test.p12 --ks-pass=pass:testtest --ks-key-alias=test
+          unzip -p play.apks universal.apk > apks/play.apk
+          rm "$KEYSTORE_PATH"
+          ls -l apks bundle
       - uses: actions/upload-artifact@v4
         with: { name: apks, path: apks, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: google-play, path: bundle, retention-days: 90 }
 
   android-phone:
     needs: android-apps
@@ -51,8 +63,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        android: [29, 34, 36, '37.2'] # Android 10, the oldest supported, to Android 17, the newest
+        android: [29, 34, 35, 36, '37.2'] # Android 10, the oldest supported, to Android 17, the newest
         part: [reading, calls, screens, release]
+        include: [{ android: 36, part: play, apk: play }]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -67,9 +80,10 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          script: bash android/ci/smoke.sh apks/debug.apk apks/notification-reader.apk ${{ matrix.part }}
+          script: timeout 1000 bash android/ci/smoke.sh apks/debug.apk apks/${{ matrix.apk || 'notification-reader' }}.apk ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true # only pictures to look at
         with: { name: 'shots-android-${{ matrix.android }}-${{ matrix.part }}', path: shots, retention-days: 7, if-no-files-found: ignore }
 
   windows-rules:
@@ -81,6 +95,7 @@ jobs:
         env: { SHOTS: '${{ github.workspace }}\shots' }
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true # only pictures to look at
         with: { name: shots-windows, path: shots, retention-days: 7, if-no-files-found: ignore }
 
   windows-app:
@@ -137,5 +152,5 @@ jobs:
         run: |
           V="v1.2.$GITHUB_RUN_NUMBER"
           gh release create "$V" --draft --title "Notification Reader 1.2.$GITHUB_RUN_NUMBER" --notes-file tools/release-notes.md \
-            files/NotificationReader.exe files/notification-reader.apk tools/Install-on-phone.cmd
+            files/NotificationReader.exe files/notification-reader.apk tools/Install-on-phone.cmd tools/SpeakThat-settings.json
           gh release edit "$V" --draft=false --latest

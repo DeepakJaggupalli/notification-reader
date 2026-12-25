@@ -205,6 +205,7 @@ class SettingsActivity : Page() {
 
         val version = col.card("New versions")
         version.line("You have version ${packageManager.getPackageInfo(packageName, 0).versionName}.")
+        if (resources.getBoolean(R.bool.play)) return
         version.action(button("Look for updates") { open(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES))) })
         version.line("This opens your browser, because the app itself cannot use the internet.")
     }

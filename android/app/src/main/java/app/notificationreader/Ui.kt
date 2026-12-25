@@ -2,7 +2,9 @@ package app.notificationreader
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -11,7 +13,9 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -22,6 +26,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -66,11 +71,19 @@ abstract class Page : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), 0, dp(16), dp(32))
         }
-        setContentView(LinearLayout(this).apply {
+        val all = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(bar)
             addView(ScrollView(this@Page).apply { addView(col) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        })
+        }
+        // From Android 15 on, a page lies behind the bars of the phone and has to leave room for them itself.
+        if (Build.VERSION.SDK_INT >= 35) all.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            testLog("BARS ${bars.top} ${bars.bottom}")
+            WindowInsets.CONSUMED
+        }
+        setContentView(all)
         return col
     }
 
@@ -203,6 +216,12 @@ abstract class Page : Activity() {
     protected fun open(i: Intent) = try { startActivity(i) } catch (e: ActivityNotFoundException) {
         toast("This phone does not have that page.")
     }
+
+    protected val listener by lazy { ComponentName(this, ReaderService::class.java) }
+    protected fun accessAllowed() = getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener)
+
+    /** Android's list of the apps that may see notifications. */
+    protected fun openAccess() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 
     protected fun button(label: String, primary: Boolean = false, click: () -> Unit) = Button(this).apply {
         text = label

@@ -52,6 +52,10 @@ class LogicTest {
         assertEquals(it.getString("about"), it.getString("next"), Logic.sentence(Logic.next(queue, it.getBoolean("short"))) { true })
         assertEquals(it.getString("about"), it.getInt("left"), queue.size)
     }
+    @Test fun joinedMessages() {
+        val queue = (1..4).map { Announcement("WhatsApp", "Family", "Ravi", "part $it", isChat = true, ids = listOf(it)) }.toMutableList()
+        assertEquals(listOf(1, 2, 3, 4), Logic.next(queue, short = true).ids)
+    }
     @Test fun missed() = objects("missed").forEach { assertEquals(it.getString("say"), Logic.missed(strings(it.getJSONArray("apps")))) }
     @Test fun callers() {
         assertEquals("Ravi", Logic.caller("Ravi", "Incoming voice call"))
@@ -130,6 +134,14 @@ class LogicTest {
         assertEquals(200, d.numbers["speed"])
         assertEquals(100, d.numbers["volume"])
         assertTrue("nothing the file does not have is changed", d.important.isEmpty() && d.texts.isEmpty() && d.chats.isEmpty())
+    }
+    @Test fun namesTypedOnTheLaptop() {
+        val d = Transfer.read("""{"app": "notification-reader", "version": 1, "settings": {},
+            "chats": {"WhatsApp": {"default": false, "on": ["Office"]}, "Outlook": {"default": true}, "Teams": {"default": false}},
+            "typed": {"WhatsApp": "Family, Ravi", "Outlook": "Boss"}}""")
+        assertEquals(Rule(false, setOf("Office", "Family", "Ravi")), d.chats["WhatsApp"])
+        assertEquals("every sender is read anyway", Rule(), d.chats["Outlook"])
+        assertEquals(Rule(false), d.chats["Teams"])
     }
     @Test fun otherFilesAreRefused() {
         for (bad in listOf("", "hello", "{}", "[]", "{\"app\":\"other\",\"settings\":{}}"))

@@ -10,9 +10,11 @@ import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import android.widget.Toast
 
+private const val ASKS_FIRST = "Open Notification Reader first. It asks whether it may use your notifications."
+
 /** Reads the notification drawer aloud. Used by every button that does this. */
 fun readNow(ctx: Context) {
-    val problem = when (ReaderService.current?.readDrawer()) {
+    val problem = if (!Store(ctx).agreed) ASKS_FIRST else when (ReaderService.current?.readDrawer()) {
         null -> "Android has not started the reader yet. Open Notification Reader and try again."
         0 -> "Nothing to read right now."
         else -> return
@@ -23,11 +25,12 @@ fun readNow(ctx: Context) {
 /** Quick settings: one tap switches the reading off, another starts it again. */
 class ReadTile : TileService() {
     private val store by lazy { Store(this) }
-    private val on get() = store.enabled && !store.paused
+    private val on get() = store.agreed && store.enabled && !store.paused
 
     override fun onStartListening() = show()
 
     override fun onClick() {
+        if (!store.agreed) return Toast.makeText(this, ASKS_FIRST, Toast.LENGTH_LONG).show()
         store.setFlag(Store.ENABLED, !on)
         store.pausedUntil = 0
         if (!on) ReaderService.current?.stopSpeaking()

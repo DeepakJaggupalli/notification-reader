@@ -80,8 +80,8 @@ try {
   $null = Invoke-Adb -s $serial shell am start -n "$app/.MainActivity"
   Write-Host ''
   Write-Host '  Done. Notification Reader is open on your phone.' -ForegroundColor Green
-  if ($granted) { Write-Host '  Notification access is already on, so it will read your next notification aloud.' }
-  else { Write-Host '  One step is left on the phone: tap "Allow notification access" in the app.' -ForegroundColor Yellow }
+  if ($granted) { Write-Host '  Notification access is switched on. If the app shows a notice, read it and tap Agree. Then it reads your next notification aloud.' -ForegroundColor Yellow }
+  else { Write-Host '  If the app shows a notice, read it and tap Agree. Then switch on Notification Reader in the list of apps with notification access.' -ForegroundColor Yellow }
   Write-Host '  You can switch "USB debugging" off again now.'
 }
 catch { Write-Host ''; Write-Host "  $($_.Exception.Message)" -ForegroundColor Red }

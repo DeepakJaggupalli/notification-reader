@@ -28,7 +28,8 @@ class ReaderService : NotificationListenerService() {
      */
     class Heard(val time: Long, val what: Announcement, var why: String?, var missed: Boolean, val reply: Notification.Action?)
 
-    private class Item(val id: String, val sender: String, val text: String)
+    /** id is a number made from the message, so that no text has to be kept to know it again. */
+    private class Item(val id: Int, val sender: String, val text: String)
 
     /** isThread: the app sent real messages with senders and times, not just a title and a text. */
     private class Note(
@@ -41,11 +42,11 @@ class ReaderService : NotificationListenerService() {
     private lateinit var calls: Calls
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private val repeats = Repeats()
-    /** What each ordinary notification in the drawer said last. */
-    private val shown = HashMap<String, String>()
+    /** What each ordinary notification in the drawer said last, as a number. */
+    private val shown = HashMap<String, Int>()
     /** Messages already dealt with. Chat apps send old messages again with every new one. */
-    private val done = object : LinkedHashMap<String, Unit>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>) = size > 3000
+    private val done = object : LinkedHashMap<Int, Unit>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Unit>) = size > 3000
     }
     /** The latest important message of each notification that is to be read again later. */
     private val reminders = HashMap<String, Announcement>()
@@ -55,6 +56,7 @@ class ReaderService : NotificationListenerService() {
     /** What the user can still catch up on, the oldest first. */
     val missed get() = recent.filter { it.missed }.asReversed()
     private var caughtUp = 0L
+    private var lastId = 0
     val talking get() = speaker.talking
 
     override fun onCreate() {
@@ -63,7 +65,12 @@ class ReaderService : NotificationListenerService() {
         speaker = Speaker(this)
         calls = Calls(this, speaker)
         speaker.onShake = ::stopSpeaking
-        speaker.onNoVoice = { tell("not read, because this phone's voice did not work. Open Voice below and tap Test voice.") }
+        speaker.callRings = { calls.isRinging }
+        speaker.onCall = { left -> notHeard(left, "a call started") }
+        speaker.onNoVoice = { silent ->
+            notHeard(silent, "this phone's voice did not work")
+            tell("not read, because this phone's voice did not work. Open Voice below and tap Test voice.")
+        }
         audio.registerAudioDeviceCallback(devices, main)
     }
 
@@ -71,15 +78,31 @@ class ReaderService : NotificationListenerService() {
         current = null
         audio.unregisterAudioDeviceCallback(devices)
         main.removeCallbacksAndMessages(null)
+        calls.stop()
         speaker.close()
         super.onDestroy()
     }
 
     override fun onListenerConnected() {
         current = this
-        // Whatever is in the drawer already is not new.
-        for (sbn in drawer()) parse(sbn)?.let { note -> note.items.forEach { isNew(sbn, note, it) } }
+        if (store.agreed) begin()
         testLog("CONNECTED")
+    }
+
+    /** Whatever is in the drawer already is not new. */
+    fun begin() {
+        for (sbn in drawer()) parse(sbn)?.let { note -> note.items.forEach { isNew(sbn, note, it) } }
+    }
+
+    /** The user took the yes back. */
+    fun forget() {
+        main.removeCallbacksAndMessages(null)
+        stopSpeaking()
+        recent.clear()
+        reminders.clear()
+        shown.clear()
+        done.clear()
+        repeats.clear()
     }
 
     override fun onListenerDisconnected() { current = null }
@@ -91,6 +114,7 @@ class ReaderService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (!store.agreed) return
         if (calls.rings(sbn)) return ringing(sbn)
         calls.over(sbn.key)
         // A summary repeats the notifications under it, so it only counts when there are none.
@@ -124,7 +148,7 @@ class ReaderService : NotificationListenerService() {
             }
             val important = store.isImportant(note.app, note.title) || hasMyWord(note, item)
             val why = unwanted ?: notNow(important)
-            val what = announcement(note, item).copy(important = important)
+            val what = announcement(note, item).copy(important = important, ids = listOf(++lastId))
             if (appOn) recent.add(0, Heard(System.currentTimeMillis(), what, why, missed = why != null && unwanted == null, reply(sbn)))
             if (recent.size > 50) recent.removeAt(50)
             tell(note.app, why)
@@ -181,14 +205,33 @@ class ReaderService : NotificationListenerService() {
     }
 
     private fun again(what: Announcement) {
-        fun same(a: Announcement) = a.app == what.app && a.chat == what.chat && a.sender == what.sender && a.text == what.text
-        for (h in recent) if (same(h.what)) { h.missed = false; h.why = null }
+        for (h in heard(what)) { h.missed = false; h.why = null }
         speaker.say(what.copy(asked = true))
+    }
+
+    /** Where it stands in the list of what came in. What was read from the drawer has no number, so there the words count. */
+    private fun heard(a: Announcement) = recent.filter {
+        if (a.ids.isNotEmpty()) it.what.ids.any(a.ids::contains)
+        else it.what.app == a.app && it.what.chat == a.chat && it.what.sender == a.sender && it.what.text == a.text
+    }
+
+    /** These were cut off or still waited. Under Recent they can be heard later. */
+    private fun notHeard(what: List<Announcement>, why: String) {
+        val left = what.flatMap(::heard)
+        for (h in left) { h.missed = true; h.why = why }
+        if (left.isNotEmpty()) testLog("MISSED ${left.size}, because $why")
+        changed?.invoke()
     }
 
     fun stopSpeaking() {
         calls.stop()
         speaker.stop()
+    }
+
+    /** The user pauses the reading and may want to hear the rest later. */
+    fun pause() {
+        calls.stop()
+        notHeard(speaker.stop(), "you paused it")
     }
 
     /** Answers through the notification, the way a watch does. False when the app does not accept it any more. */
@@ -218,6 +261,9 @@ class ReaderService : NotificationListenerService() {
             if (!first && added.any { it.isSink && it.type in HEADPHONE_TYPES }) main.postDelayed({ catchUp() }, 3000)
             first = false
         }
+        override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) {
+            if (removed.any { it.isSink && it.type in HEADPHONE_TYPES }) speaker.leaveMusicOff()
+        }
     }
 
     override fun onInterruptionFilterChanged(filter: Int) {
@@ -244,7 +290,7 @@ class ReaderService : NotificationListenerService() {
             if (current === this && reminders[key] === what) {
                 reminders.remove(key)
                 val chat = what.chat.takeUnless { it.equals(what.app, ignoreCase = true) }.orEmpty()
-                if (store.flag(Store.REMIND, false) && notNow(important = true) == null) speaker.say(what.copy(app = "Reminder, ${what.app}", chat = chat))
+                if (store.flag(Store.REMIND, false) && notNow(important = true) == null) speaker.say(what.copy(app = "Reminder, ${what.app}", chat = chat, ids = emptyList()))
             }
         }, main)
     }
@@ -278,7 +324,7 @@ class ReaderService : NotificationListenerService() {
             val items = messages.mapNotNull { m ->
                 val who = m.getCharSequence("sender")?.toString() ?: return@mapNotNull null
                 val text = m.getCharSequence("text")?.toString().orEmpty()
-                Item("${sbn.packageName}|$title|${m.getLong("time")}|$who|$text", who, text)
+                Item("${sbn.packageName}|$title|${m.getLong("time")}|$who|$text".hashCode(), who, text)
             }
             val isGroup = x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, group.isNotBlank())
             return Note(app, title, isChat = true, isThread = true, isGroup = isGroup, items = items)
@@ -287,12 +333,12 @@ class ReaderService : NotificationListenerService() {
             ?.toString().orEmpty()
         if (title.isBlank() && text.isBlank()) return null
         val isChat = n.category == Notification.CATEGORY_MESSAGE || Logic.isChatApp(app)
-        return Note(app, title, isChat, isThread = false, isGroup = false, items = listOf(Item("", "", text)))
+        return Note(app, title, isChat, isThread = false, isGroup = false, items = listOf(Item(0, "", text)))
     }
 
     private fun isNew(sbn: StatusBarNotification, note: Note, item: Item): Boolean {
         if (note.isThread) return done.put(item.id, Unit) == null
-        val content = "${note.title}\n${item.text}" + if (note.isChat) "\n${sbn.notification.`when`}" else ""
+        val content = ("${note.title}\n${item.text}" + if (note.isChat) "\n${sbn.notification.`when`}" else "").hashCode()
         val before = shown.put(sbn.key, content)
         if (before == content) return false
         if (note.isChat) return true

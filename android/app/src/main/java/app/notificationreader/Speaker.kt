@@ -1,5 +1,6 @@
 package app.notificationreader
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.hardware.Sensor
@@ -9,6 +10,10 @@ import android.hardware.SensorManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,10 +36,14 @@ fun Context.testLog(s: String) {
 class Speaker(private val ctx: Context) {
     private enum class State { STARTING, READY, FAILED }
 
-    /** Called when the phone cannot say something. */
-    var onNoVoice: (() -> Unit)? = null
+    /** Called with what the phone could not say. */
+    var onNoVoice: ((List<Announcement>) -> Unit)? = null
+    /** Called with what was not said to its end, because a call started. */
+    var onCall: ((List<Announcement>) -> Unit)? = null
     /** Called when the phone is shaken while it speaks. */
-    var onShake: () -> Unit = ::stop
+    var onShake: () -> Unit = { stop() }
+    /** True while a call rings, also in an app such as WhatsApp. Android itself does not always tell. */
+    var callRings: () -> Boolean = { false }
     private val main = Handler(Looper.getMainLooper())
     private val store = Store(ctx)
     private val audio = ctx.getSystemService(AudioManager::class.java)
@@ -47,6 +56,14 @@ class Speaker(private val ctx: Context) {
             // Another app took the sound. Only a call stops the reading, and it can take a moment to show.
             if (change < 0) for (ms in longArrayOf(100, 600, 2000)) main.postDelayed(::stopInCall, ms)
         }, main).build()
+
+    /** From Android 12 on, the phone tells when a call starts. Before that, only the loss of the sound shows it. */
+    private val modes: Any? = if (Build.VERSION.SDK_INT < 31) null else
+        AudioManager.OnModeChangedListener { stopInCall() }.also { audio.addOnModeChangedListener(ctx.mainExecutor, it) }
+
+    /** Music that was stopped for the voice, and what lets it go on afterwards. */
+    private var stopped = emptyList<MediaController>()
+    private val goOn = Runnable { musicGoesOn() }
 
     /** Keeps the phone from falling asleep between two sentences. */
     private val awake = ctx.getSystemService(PowerManager::class.java)
@@ -93,9 +110,9 @@ class Speaker(private val ctx: Context) {
     private fun started(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             state = State.FAILED
-            val waiting = queue.isNotEmpty()
+            val waiting = queue.toList()
             stop()
-            if (waiting) onNoVoice?.invoke()
+            if (waiting.isNotEmpty()) onNoVoice?.invoke(waiting)
             return
         }
         tts.setAudioAttributes(attrs)
@@ -118,8 +135,14 @@ class Speaker(private val ctx: Context) {
 
     /** Says this at once, instead of everything that is waiting. */
     fun interrupt(a: Announcement) {
-        stop()
+        val left = stop()
+        if (a.isCall) cut(left)
         say(a)
+    }
+
+    private fun cut(left: List<Announcement>) {
+        val messages = left.filterNot { it.isCall }
+        if (messages.isNotEmpty()) onCall?.invoke(messages)
     }
 
     private fun next() {
@@ -144,7 +167,7 @@ class Speaker(private val ctx: Context) {
         val volume = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, store.number(Store.VOLUME, 100) / 100f) }
         useVoice(tag)
         tts.setSpeechRate(speed / 100f)
-        audio.requestAudioFocus(focus)
+        quietMusic()
         number++
         // The notification makes its own sound first. Without this pause it would cover the first words.
         val pause = silence > 1000 && !a.asked && !a.isCall
@@ -167,10 +190,34 @@ class Speaker(private val ctx: Context) {
             restart()
         } else {
             restarted = false
-            onNoVoice?.invoke()
+            onNoVoice?.invoke(listOf(a))
             next()
         }
     }
+
+    /** Makes music quieter while the phone speaks. Android 15 refuses that to an app that is not on the screen. Then the music stops for that time. */
+    private fun quietMusic() {
+        main.removeCallbacks(goOn)
+        val given = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        ctx.testLog("FOCUS $given")
+        if (given) return
+        val loud = playing()
+        loud.forEach { it.transportControls.pause() }
+        // When the user started something else meanwhile, the music from before stays off.
+        if (loud.any(::isNew)) stopped = loud
+    }
+
+    /** True for a player that this app did not stop. */
+    private fun isNew(p: MediaController) = stopped.none { it.sessionToken == p.sessionToken }
+
+    /** The players that play on this phone now. */
+    private fun playing(): List<MediaController> = try {
+        ctx.getSystemService(MediaSessionManager::class.java).getActiveSessions(ComponentName(ctx, ReaderService::class.java)).filter {
+            val state = it.playbackState?.state
+            (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) &&
+                it.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL
+        }
+    } catch (e: SecurityException) { emptyList() } // the access to notifications was taken back
 
     private fun useVoice(tag: String?) {
         if (tag != null) {
@@ -203,7 +250,7 @@ class Speaker(private val ctx: Context) {
         main.removeCallbacks(tooLong)
         // Often a voice that is not downloaded yet. Then at least say who wrote, with the default voice.
         if (!ok && foreign) return speak(a, otherVoices = false)
-        if (!ok) onNoVoice?.invoke()
+        if (!ok) onNoVoice?.invoke(listOf(a))
         before = a
         ended = SystemClock.elapsedRealtime()
         next()
@@ -220,10 +267,12 @@ class Speaker(private val ctx: Context) {
         // The name of a caller is said while it rings. The reader service stops that.
         if (a.isCall || audio.mode == AudioManager.MODE_NORMAL) return
         ctx.testLog("STOPPED by a call")
-        stop()
+        cut(stop())
     }
 
-    fun stop() {
+    /** Stops everything. The answer is what was not said to its end. */
+    fun stop(): List<Announcement> {
+        val left = listOfNotNull(now) + queue
         queue.clear()
         now = null
         before = null
@@ -231,14 +280,32 @@ class Speaker(private val ctx: Context) {
         main.removeCallbacks(tooLong)
         if (state == State.READY) tts.stop()
         rest()
+        return left
     }
 
     /** Nothing more to say: gives the sound back to the music and lets the phone sleep. */
     private fun rest() {
         audio.abandonAudioFocusRequest(focus)
         listenForShaking(false)
-        awake.release()
+        if (stopped.isEmpty()) return awake.release()
+        // Not at once, because something else may be said right away. The phone must not fall asleep before that.
+        main.removeCallbacks(goOn)
+        main.postDelayed(goOn, 1000)
+        awake.acquire(3000)
     }
+
+    /** Waits for the end of a call. The music stays off when the user closed the player or started something else meanwhile. */
+    private fun musicGoesOn() {
+        if (audio.mode != AudioManager.MODE_NORMAL || callRings()) {
+            main.postDelayed(goOn, 2000)
+            return
+        }
+        if (playing().none(::isNew)) stopped.filter { (it.playbackState?.state ?: 0) > PlaybackState.STATE_STOPPED }.forEach { it.transportControls.play() }
+        stopped = emptyList()
+    }
+
+    /** The headphones are gone. The music must not go on from the loudspeaker. */
+    fun leaveMusicOff() { stopped = emptyList() }
 
     private fun listenForShaking(on: Boolean) {
         sensors.unregisterListener(moves)
@@ -248,6 +315,10 @@ class Speaker(private val ctx: Context) {
 
     fun close() {
         stop()
+        main.removeCallbacks(goOn)
+        callRings = { false }
+        if (audio.mode == AudioManager.MODE_NORMAL) musicGoesOn()
+        if (Build.VERSION.SDK_INT >= 31) audio.removeOnModeChangedListener(modes as AudioManager.OnModeChangedListener)
         tts.shutdown()
     }
 }

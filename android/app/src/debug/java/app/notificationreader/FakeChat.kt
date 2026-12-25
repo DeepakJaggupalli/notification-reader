@@ -9,16 +9,23 @@ import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 
 /**
  * Test builds only. Posts notifications the way WhatsApp does: each update repeats the older messages,
- * messages can be answered, and calls ring.
+ * messages can be answered, and calls ring. It can also stand in for players.
  */
 class FakeChat : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
         val answer = RemoteInput.getResultsFromIntent(i)?.getCharSequence("answer")
         if (answer != null) return ctx.testLog("ANSWER $answer")
+        i.getStringExtra("plays")?.let { return play(ctx.applicationContext, it) }
+        when (i.getStringExtra("read")) { // the buttons of the home screen
+            "now" -> return readNow(ctx)
+            "stop" -> return ReaderService.current?.stopSpeaking() ?: Unit
+        }
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("chat", "Chat", NotificationManager.IMPORTANCE_DEFAULT))
         when (i.getStringExtra("call")) {
@@ -51,8 +58,27 @@ class FakeChat : BroadcastReceiver() {
         nm.notify(1, builder().setStyle(style).addAction(reply).build())
     }
 
+    /** Plays nothing, but Android takes it for music or a video that can be stopped. */
+    private fun play(ctx: Context, what: String) {
+        val m = MediaSession(ctx, what)
+        fun now(state: Int) = m.setPlaybackState(PlaybackState.Builder()
+            .setState(state, 0, 1f).setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE).build())
+        m.setCallback(object : MediaSession.Callback() {
+            override fun onPause() { ctx.testLog("${what.uppercase()} stopped"); now(PlaybackState.STATE_PAUSED) }
+            override fun onPlay() { ctx.testLog("${what.uppercase()} goes on"); now(PlaybackState.STATE_PLAYING) }
+        })
+        now(PlaybackState.STATE_PLAYING)
+        m.isActive = true
+        players += m
+    }
+
     private fun call(ctx: Context) = Notification.Builder(ctx, "chat").setSmallIcon(R.drawable.ic_tile)
         .setContentTitle("Ravi").setContentText("Incoming voice call").setCategory(Notification.CATEGORY_CALL).setOngoing(true)
         .setFullScreenIntent(PendingIntent.getActivity(ctx, 0, Intent(ctx, FakeHome::class.java), PendingIntent.FLAG_IMMUTABLE), true)
         .build()
+
+    private companion object {
+        /** Kept here, so that they stay while they play. */
+        val players = ArrayList<MediaSession>()
+    }
 }

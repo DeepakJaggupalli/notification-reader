@@ -8,13 +8,15 @@ val keystorePath: String? = System.getenv("KEYSTORE_PATH")
 
 android {
     namespace = "app.notificationreader"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "app.notificationreader"
         minSdk = 29
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 100 + build
         versionName = "1.2.$build"
+        // The edition for Google Play must not lead to downloads outside of it.
+        resValue("bool", "play", (System.getenv("PLAY") == "1").toString())
     }
     signingConfigs {
         if (keystorePath != null) create("release") {
@@ -26,14 +28,19 @@ android {
         }
     }
     buildTypes {
-        release { signingConfig = signingConfigs.findByName("release") }
+        release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
+
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
