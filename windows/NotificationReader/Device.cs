@@ -42,10 +42,20 @@ public static class Device
         return app?.GetValue("LastUsedTimeStart") is long and > 0 && app.GetValue("LastUsedTimeStop") is long and 0;
     });
 
-    /// <summary>True while a presentation, full-screen video or game is showing.</summary>
-    public static bool FullScreen() => SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;
+    /// <summary>
+    /// True while "Do not disturb" is on, also when Windows turned it on by itself for a full-screen app.
+    /// Windows has no documented way to ask. If a later version stops answering, the app carries on as if it were off.
+    /// </summary>
+    public static bool DoNotDisturb()
+    {
+        var name = 0x0D83063EA3BF1C75ul; // the state Windows keeps for this: 0 off, 1 priority only, 2 alarms only
+        uint size = 4;
+        try { return NtQueryWnfStateData(ref name, IntPtr.Zero, IntPtr.Zero, out _, out var mode, ref size) == 0 && mode is 1 or 2; }
+        catch (EntryPointNotFoundException) { return false; }
+    }
 
-    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryWnfStateData(ref ulong name, IntPtr type, IntPtr scope, out uint changes, out uint value, ref uint size);
 
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator { }
 

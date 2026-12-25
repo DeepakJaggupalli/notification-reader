@@ -69,6 +69,17 @@ fi
 wait_for "DONE" # the voice engine really played something to the end
 never "ERROR"
 
+# Telugu must give a sound even when that voice was never downloaded and the phone is offline.
+adb shell svc wifi disable; adb shell svc data disable; sleep 3
+played() { log | grep -c "DONE" || true; }
+before=$(played)
+post "-S messaging --conversation Family --message 'Sita:భోజనం సిద్ధం' t5 x"
+for _ in $(seq 1 80); do [ "$(played)" -gt "$before" ] && break; sleep 0.5; done
+log | grep -F "Sita in Family" || true
+[ "$(played)" -gt "$before" ] || fail "a Telugu message made no sound"
+ok "a Telugu message is heard while offline"
+adb shell svc wifi enable; adb shell svc data enable
+
 adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
 shot android-main
 tap "Read my notifications now"

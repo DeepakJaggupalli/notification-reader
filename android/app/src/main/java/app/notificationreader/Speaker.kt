@@ -31,6 +31,8 @@ class Speaker(private val ctx: Context) {
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(attrs).build()
     private val waiting = ArrayList<Announcement>()
+    /** What is now spoken with the voice of another language, by its number. */
+    private val foreign = HashMap<String, Announcement>()
     private var state = State.STARTING
     private var pending = 0
     private var count = 0
@@ -52,9 +54,13 @@ class Speaker(private val ctx: Context) {
         tts.setAudioAttributes(attrs)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { ctx.testLog("DONE $id"); main.post { finished() } }
+            override fun onDone(id: String?) { ctx.testLog("DONE $id"); main.post { finished(id) } }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { ctx.testLog("ERROR $id"); main.post { finished() } }
+            override fun onError(id: String?) {
+                ctx.testLog("ERROR $id")
+                // Often a voice that is not downloaded yet. Then at least say who wrote, with the default voice.
+                main.post { finished(id)?.let { speak(it, retry = false, otherVoices = false) } }
+            }
         })
         state = State.READY
         val now = waiting.toList()
@@ -62,9 +68,10 @@ class Speaker(private val ctx: Context) {
         now.forEach { speak(it, false) }
     }
 
-    private fun finished() {
+    private fun finished(id: String?): Announcement? {
         pending = maxOf(0, pending - 1)
         if (pending == 0) audio.abandonAudioFocusRequest(focus)
+        return foreign.remove(id.orEmpty())
     }
 
     fun say(a: Announcement) {
@@ -72,25 +79,26 @@ class Speaker(private val ctx: Context) {
         if (state == State.READY) speak(a, true) else waiting.add(a)
     }
 
-    private fun canSpeak(tag: String) =
-        tts.isLanguageAvailable(Locale.forLanguageTag(tag)) >= TextToSpeech.LANG_AVAILABLE
-
-    private fun speak(a: Announcement, retry: Boolean) {
+    private fun speak(a: Announcement, retry: Boolean, otherVoices: Boolean = true) {
+        fun canSpeak(tag: String) =
+            otherVoices && tts.isLanguageAvailable(Locale.forLanguageTag(tag)) >= TextToSpeech.LANG_AVAILABLE
         val text = Logic.sentence(a, ::canSpeak)
         val tag = Logic.language(text)?.takeIf(::canSpeak)
         if (tag != null) tts.language = Locale.forLanguageTag(tag)
         else if (tts.setLanguage(Locale.getDefault()) < TextToSpeech.LANG_AVAILABLE) tts.language = Locale.US
         tts.setSpeechRate(store.number(Store.SPEED, 100) / 100f)
         audio.requestAudioFocus(focus)
-        val ok = tts.speak(text, TextToSpeech.QUEUE_ADD, null, "n${count++}") == TextToSpeech.SUCCESS
+        val id = "n${count++}"
+        val ok = tts.speak(text, TextToSpeech.QUEUE_ADD, null, id) == TextToSpeech.SUCCESS
         ctx.testLog("SPEAK $text -> $ok")
-        if (ok) { pending++; return }
+        if (ok) { pending++; if (tag != null) foreign[id] = a; return }
         // The voice engine stopped, for example because it was updated. Start it again once.
         if (retry) { tts.shutdown(); waiting.add(a); tts = start() } else onNoVoice?.invoke()
     }
 
     fun stop() {
         waiting.clear()
+        foreign.clear()
         if (state == State.READY) tts.stop()
         pending = 0
         audio.abandonAudioFocusRequest(focus)

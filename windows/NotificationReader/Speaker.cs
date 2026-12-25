@@ -50,15 +50,8 @@ public sealed class Speaker : IDisposable
     void Run()
     {
         SpeechSynthesizer? synth = null;
-        while (!jobs.IsCompleted)
+        foreach (var job in jobs.GetConsumingEnumerable())
         {
-            // A voice needs much memory, so it is only kept while there is something to say.
-            if (!jobs.TryTake(out var job, synth == null ? Timeout.Infinite : 30_000))
-            {
-                synth?.Dispose();
-                synth = null;
-                continue;
-            }
             try
             {
                 stop.Reset();

@@ -1,7 +1,8 @@
 # Runs the real app from an empty folder, posts real Windows notifications and checks what it does with them.
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
 # -Denied is for a computer that does not let apps see notifications: the app must then say so.
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied)
+# -DoNotDisturb also switches that Windows setting on and off, so only use it on a test computer.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$DoNotDisturb)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
 $Work = (Resolve-Path $Work).Path
@@ -56,6 +57,28 @@ function Find-Control($name) {
   $c
 }
 
+# Uses the real switch in Windows Settings.
+function Set-DoNotDisturb($state) {
+  Start-Process 'ms-settings:notifications'
+  $named = New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, 'Do not disturb'
+  $isSwitch = New-Object System.Windows.Automation.PropertyCondition $ui::IsTogglePatternAvailableProperty, $true
+  $both = New-Object System.Windows.Automation.AndCondition $named, $isSwitch
+  $page = $null
+  foreach ($i in 1..60) {
+    $page = $ui::RootElement.FindFirst('Children', (New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, 'Settings'))
+    $c = if ($page) { $page.FindFirst('Descendants', $both) }
+    if ($c) {
+      $t = $c.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+      if ($t.Current.ToggleState -ne $state) { $t.Toggle(); Start-Sleep 1 }
+      "ok: Do not disturb is $($t.Current.ToggleState)"
+      return
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  $names = if ($page) { $page.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) } else { $ui::RootElement.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) }
+  throw "no Do not disturb switch found. On the screen: $(($names | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique) -join ' | ')"
+}
+
 $app = Start-Process (Join-Path $Work 'NotificationReader.exe') -ArgumentList '--tray', '--silent', '--log', "`"$log`"" -PassThru
 try {
   if ($Denied) {
@@ -82,6 +105,16 @@ try {
   Assert-Never 'ERROR'
   Assert-Never 'CRASH'
   if ($app.HasExited) { throw 'the app stopped by itself' }
+
+  if ($DoNotDisturb) {
+    Set-DoNotDisturb 'On'
+    Send-Toast 'Family' 'Ravi: sent while quiet'
+    Assert-Seen "SKIP ${from}: Do not disturb was on"
+    Assert-Never 'sent while quiet'
+    Set-DoNotDisturb 'Off'
+    Send-Toast 'Family' 'Ravi: sent afterwards'
+    Assert-Seen "SPEAK $from, Family: Ravi: sent afterwards |"
+  }
 
   # Starting it again must not start a second reader.
   $second = Start-Process (Join-Path $Work 'NotificationReader.exe') -PassThru

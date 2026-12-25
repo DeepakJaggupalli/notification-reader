@@ -164,9 +164,9 @@ public sealed class Reader : IDisposable
         if (!settings.Apps.IsOn(note.App)) return "this app is switched off";
         if (!settings.ChatOn(note.App, note.Title)) return "this chat is switched off";
         if (settings.LeaveChats && note.IsChat) return "chat apps are left to your phone";
+        if (settings.QuietDnd && Device.DoNotDisturb()) return "Do not disturb was on";
         if (settings.QuietLocked && locked) return "the laptop was locked";
         if (settings.QuietMic && Device.MicrophoneInUse()) return "the microphone was in use";
-        if (settings.QuietFullScreen && Device.FullScreen()) return "an app was full screen";
         if (settings.Headphones && !Device.HasHeadphones()) return "no headphones were connected";
         var now = DateTime.Now.TimeOfDay;
         if (settings.Quiet && Logic.InQuietHours((int)now.TotalMinutes, settings.QuietStart, settings.QuietEnd)) return "it was quiet hours";

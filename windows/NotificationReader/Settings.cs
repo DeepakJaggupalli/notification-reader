@@ -18,7 +18,7 @@ public sealed class Settings
     public Dictionary<string, Rule> Chats = new();
 
     // Choices for this laptop only.
-    public bool Enabled = true, LeaveChats, QuietLocked = true, QuietMic = true, QuietFullScreen, TrayHintShown;
+    public bool Enabled = true, LeaveChats, QuietDnd = true, QuietLocked = true, QuietMic = true, TrayHintShown;
     public string Voice = "";
     /// <summary>Apps and chats that have sent something, only used to show choices.</summary>
     public Dictionary<string, SortedSet<string>> Seen = new();
@@ -104,8 +104,8 @@ public sealed class Settings
         {
             o["laptop"] = new Dictionary<string, object>
             {
-                ["enabled"] = Enabled, ["leaveChats"] = LeaveChats, ["quietLocked"] = QuietLocked, ["quietMic"] = QuietMic,
-                ["quietFullScreen"] = QuietFullScreen, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice,
+                ["enabled"] = Enabled, ["leaveChats"] = LeaveChats, ["quietDnd"] = QuietDnd, ["quietLocked"] = QuietLocked,
+                ["quietMic"] = QuietMic, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice,
             };
             o["seen"] = Seen.ToDictionary(p => p.Key, p => (object)p.Value.ToArray());
         }
@@ -126,8 +126,8 @@ public sealed class Settings
         if (!wholeFile) return;
         var l = Map(Get(o, "laptop"));
         Enabled = Flag(l, "enabled", true); LeaveChats = Flag(l, "leaveChats", false);
-        QuietLocked = Flag(l, "quietLocked", true); QuietMic = Flag(l, "quietMic", true);
-        QuietFullScreen = Flag(l, "quietFullScreen", false); TrayHintShown = Flag(l, "trayHintShown", false);
+        QuietDnd = Flag(l, "quietDnd", true); QuietLocked = Flag(l, "quietLocked", true);
+        QuietMic = Flag(l, "quietMic", true); TrayHintShown = Flag(l, "trayHintShown", false);
         Voice = Get(l, "voice") as string ?? "";
         Seen = Map(Get(o, "seen")).ToDictionary(p => p.Key, p => new SortedSet<string>(Names(p.Value), StringComparer.CurrentCultureIgnoreCase));
     }

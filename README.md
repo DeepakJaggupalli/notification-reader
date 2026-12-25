@@ -4,7 +4,7 @@ Reads your notifications out loud, on an Android phone and on a Windows laptop.
 
 - Reads everything that arrives. Switch off any app or any chat you do not want.
 - Hides OTPs and codes: you hear who sent it, but not the code.
-- Stays quiet when it should: silent mode, calls, a locked laptop, quiet hours, or whenever no headphones are connected.
+- Stays quiet when it should: silent mode, Do Not Disturb, calls, a locked laptop, quiet hours, or whenever no headphones are connected.
 - Speaks Hindi, Telugu, Tamil and other Indian languages when the device has a voice for them.
 - Everything stays on the device. The phone app has no internet permission, and the laptop app never uses the internet.
 

@@ -97,9 +97,9 @@ public partial class MainWindow : Window
         Toggle(privacy, "Say only who it is from", null, settings.NameOnly, v => settings.NameOnly = v);
 
         var quiet = Card(Main, "Quiet times");
+        Toggle(quiet, "Obey Do not disturb", "Windows also turns it on for full-screen films, games and presentations.", settings.QuietDnd, v => settings.QuietDnd = v);
         Toggle(quiet, "Stay quiet while the laptop is locked", null, settings.QuietLocked, v => settings.QuietLocked = v);
         Toggle(quiet, "Stay quiet while the microphone is in use", "Keeps your messages out of calls.", settings.QuietMic, v => settings.QuietMic = v);
-        Toggle(quiet, "Stay quiet while an app is full screen", "For presentations, films and games.", settings.QuietFullScreen, v => settings.QuietFullScreen = v);
         Toggle(quiet, "Quiet hours", null, settings.Quiet, v => settings.Quiet = v);
         Pair(quiet,
             Time("From", settings.QuietStart, v => settings.QuietStart = v),

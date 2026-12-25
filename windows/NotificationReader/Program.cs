@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -37,6 +39,9 @@ public static class Program
             e.Handled = true;
             MessageBox.Show("Something went wrong: " + e.Exception.Message, "Notification Reader");
         };
+
+        // The graphics driver would double the memory of the app, and a window this simple does not need it.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
         var settings = Settings.Load();
         using var speaker = new Speaker(args.Contains("--silent"));
