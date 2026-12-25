@@ -1,5 +1,15 @@
 {
   "about": "Rules that the Android and Windows apps must both follow. Both test suites run every case.",
+  "titles": [
+    {"title": "482910 is your Slack code", "text": "Tap to copy", "code": true},
+    {"title": "4829", "text": "is your code for the lift", "code": true},
+    {"title": "Password: sunrise", "text": "", "code": true},
+    {"title": "K3P-9XQ", "text": "is your Slack code", "code": true},
+    {"title": "Google verification code", "text": "482910", "code": false},
+    {"title": "Slack confirmation code", "text": "ABC-XYZ", "code": false},
+    {"title": "Flat 4021", "text": "The water comes at 6", "code": false},
+    {"title": "Ravi", "text": "OTP 482910", "code": false}
+  ],
   "codes": [
     {"title": "", "text": "Your OTP is 482910. Do not share it", "chat": false, "hidden": true},
     {"title": "", "text": "G-482910 is your verification code", "chat": false, "hidden": true},
@@ -10,11 +20,40 @@
     {"title": "Ravi", "text": "482910", "chat": true, "hidden": true},
     {"title": "Ravi", "text": "मेरा ओटीपी 482910 है", "chat": true, "hidden": true},
     {"title": "Ravi", "text": "నా ఓటీపీ 482910", "chat": true, "hidden": true},
+    {"title": "Bank", "text": "Use 482910 to verify your login. Do not share this with anyone.", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "its 482910 👍", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "otp 48 29 10", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "my mpin is 4829", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "cvv 482", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "the wifi password is Welcome@123", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "password: sunrise", "chat": true, "hidden": true},
+    {"title": "Slack", "text": "Slack confirmation code: K3P-9XQ", "chat": false, "hidden": true},
+    {"title": "K3P-9XQ is your Slack code", "text": "Tap to copy", "chat": false, "hidden": true},
+    {"title": "GitHub", "text": "Enter the code WDJB-MJHT on the device", "chat": false, "hidden": true},
+    {"title": "Slack", "text": "Login code (K3P-9XQ)", "chat": false, "hidden": true},
+    {"title": "Slack", "text": "Your code: (ABC-XYZ)", "chat": false, "hidden": true},
+    {"title": "Ravi", "text": "the password is: sunrise", "chat": true, "hidden": true},
+    {"title": "Shop", "text": "Reset your password: https://example.com/reset", "chat": false, "hidden": false},
+    {"title": "4829", "text": "is your code for the lift", "chat": false, "hidden": true},
+    {"title": "Slack confirmation code", "text": "ABC-XYZ", "chat": false, "hidden": true},
+    {"title": "K3P-9XQ", "text": "is your Slack code", "chat": false, "hidden": true},
+    {"title": "+91 98765 43210", "text": "Sir, please share the OTP", "chat": false, "hidden": false},
+    {"title": "Batch 2019", "text": "Ravi: who has the code for the lab", "chat": false, "hidden": false},
+    {"title": "Order 48291", "text": "Use code SAVE on your next order", "chat": false, "hidden": false},
+    {"title": "Flat 4021", "text": "what was the code?", "chat": true, "hidden": false},
+    {"title": "Verify your email address", "text": "To finish signing in, enter 482910", "chat": false, "hidden": true},
+    {"title": "Uber", "text": "Your Uber verification: 482910", "chat": true, "hidden": true},
     {"title": "Ravi", "text": "Dinner at 8, come fast", "chat": true, "hidden": false},
     {"title": "Ravi", "text": "I paid 2500 for the shoes", "chat": true, "hidden": false},
     {"title": "Ravi", "text": "5000", "chat": true, "hidden": false},
     {"title": "Ravi", "text": "what is the wifi password", "chat": true, "hidden": false},
     {"title": "Ravi", "text": "call me on 9876543210", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "150000/-", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "150000 to confirm the booking", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "please verify trade 482910 before 5", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "I pushed the code to dev2, see PR 482", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "the password is wrong again", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "The code is at https://github.com/a/b1", "chat": true, "hidden": false},
     {"title": "Code Club", "text": "I paid 2500 for the shoes", "chat": true, "hidden": false},
     {"title": "Class of 2026", "text": "what is the code for the gate", "chat": true, "hidden": false},
     {"title": "Shopping", "text": "Your order of 2500 is shipped", "chat": false, "hidden": false},
@@ -32,7 +71,10 @@
   "names": [
     ["Family (3 messages)", "Family"],
     ["Family (12 new messages)", "Family"],
+    ["Family (3 संदेश)", "Family"],
     ["Cousins (Hyd)", "Cousins (Hyd)"],
+    ["School (1998 batch)", "School (1998 batch)"],
+    ["Class (10 A)", "Class (10 A)"],
     ["  Ravi ", "Ravi"]
   ],
   "clean": [
@@ -41,7 +83,8 @@
     ["*Sale* today _only_", "Sale today only"],
     ["2*3 = 6", "2*3 = 6"],
     ["haha 😂😂😂😂", "haha 😂"],
-    ["snake_case_name", "snake_case_name"]
+    ["snake_case_name", "snake_case_name"],
+    ["?", "question mark"], ["ok?", "ok?"], ["!!", "exclamation mark"], ["...", "only signs"], ["👍", "👍"], ["+1", "+1"]
   ],
   "sentences": [
     {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "hi", "say": "WhatsApp, Ravi: hi"},
@@ -59,6 +102,13 @@
     {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "నమస్తే", "voices": ["te-IN"], "say": "WhatsApp, Ravi: నమస్తే"},
     {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "నమస్తే", "say": "WhatsApp, Ravi: message in Telugu"},
     {"app": "WhatsApp", "chat": "రవి", "sender": "రవి", "text": "hello", "say": "WhatsApp: hello"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "The meeting is at 5 pm, bring the papers. సరే", "say": "WhatsApp, Ravi: The meeting is at 5 pm, bring the papers, and some Telugu"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "రేపు meeting ఉంది at 5", "say": "WhatsApp, Ravi: meeting at 5, and some Telugu"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "5 pm రండి", "voices": ["te-IN"], "say": "WhatsApp, Ravi: 5 pm రండి"},
+    {"app": "WhatsApp", "chat": "Family కుటుంబం", "sender": "Ravi", "text": "hello", "say": "WhatsApp, Ravi in Family: hello"},
+    {"app": "Gmail", "chat": "Password: sunrise", "sender": "", "text": "Tap", "hidden": true, "say": "Gmail: a code, not read aloud"},
+    {"app": "Gmail", "chat": "Your CVV 482", "sender": "", "text": "Tap", "hidden": true, "say": "Gmail: a code, not read aloud"},
+    {"app": "Google Chrome", "chat": "K3P-9XQ is your code", "sender": "", "text": "Tap to copy", "hidden": true, "say": "Google Chrome: a code, not read aloud"},
 
     {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "and milk", "isChat": true, "after": {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi"}, "say": "and milk"},
     {"app": "WhatsApp", "chat": "Family", "sender": "Sita", "text": "ok", "isChat": true, "after": {"app": "WhatsApp", "chat": "Family", "sender": "Ravi"}, "say": "Sita: ok"},
@@ -106,7 +156,11 @@
     {"about": "only when messages are kept short", "short": false, "next": "WhatsApp, Ravi in Family: one", "left": 3,
       "queue": [["WhatsApp", "Family", "Ravi", "one"], ["WhatsApp", "Family", "Sita", "two"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]},
     {"about": "what the user asks for is read", "short": true, "asked": true, "next": "WhatsApp, Ravi in Family: one", "left": 3,
-      "queue": [["WhatsApp", "Family", "Ravi", "one"], ["WhatsApp", "Family", "Sita", "two"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]}
+      "queue": [["WhatsApp", "Family", "Ravi", "one"], ["WhatsApp", "Family", "Sita", "two"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]},
+    {"about": "an important one is read by itself", "short": true, "important": 0, "next": "WhatsApp, Ravi in Family: urgent, call me", "left": 4,
+      "queue": [["WhatsApp", "Family", "Ravi", "urgent, call me"], ["WhatsApp", "Family", "Sita", "one"], ["WhatsApp", "Family", "Ravi", "two"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]},
+    {"about": "an important one is not hidden in a number", "short": true, "important": 2, "next": "WhatsApp, Family: 4 messages", "left": 1,
+      "queue": [["WhatsApp", "Family", "Sita", "one"], ["WhatsApp", "Family", "Ravi", "two"], ["WhatsApp", "Family", "Ravi", "urgent, call me"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]}
   ],
   "missed": [
     {"apps": ["Gmail", "WhatsApp", "WhatsApp", "WhatsApp", "Gmail", "Telegram"], "say": "You missed 6 notifications: 3 from WhatsApp, 2 from Gmail and 1 from Telegram"},
@@ -121,14 +175,6 @@
   "chatApps": [
     ["WhatsApp", true], ["whatsapp business", true], ["Telegram Desktop", true], ["Phone Link", true],
     ["Messages", true], ["Microsoft Teams", true], ["YouTube", false], ["OneDrive", false], ["", false]
-  ],
-  "origins": [
-    {"app": "Google Chrome", "texts": ["Family", "Ravi: hi", "web.whatsapp.com"], "is": "WhatsApp", "left": ["Family", "Ravi: hi"]},
-    {"app": "Microsoft Edge", "texts": ["New mail", "Hello", "mail.google.com"], "is": "Gmail", "left": ["New mail", "Hello"]},
-    {"app": "Microsoft Edge", "texts": ["Ravi", "hi", "teams.cloud.microsoft"], "is": "Microsoft Teams", "left": ["Ravi", "hi"]},
-    {"app": "Google Chrome", "texts": ["Live now", "Match started", "www.example.in"], "is": "example.in", "left": ["Live now", "Match started"]},
-    {"app": "Google Chrome", "texts": ["Download complete", "report.pdf"], "is": "Google Chrome", "left": ["Download complete", "report.pdf"]},
-    {"app": "WhatsApp", "texts": ["Ravi", "example.com"], "is": "WhatsApp", "left": ["Ravi", "example.com"]}
   ],
   "rules": [
     {"default": true, "on": [], "off": [], "name": "Family", "is": true},

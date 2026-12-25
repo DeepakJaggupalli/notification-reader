@@ -114,7 +114,7 @@ class ReaderService : NotificationListenerService() {
         val note = parse(sbn) ?: return
         store.remember(Store.SENDERS, note.app)
         val appOn = store.appOn(note.app)
-        if (appOn && !Logic.hidesCode(note.title, "", note.isChat)) store.remember(Store.SEEN + note.app, note.title)
+        if (appOn && (note.isChat || note.items.none { Logic.codeInTitle(note.title, it.text) })) store.remember(Store.SEEN + note.app, note.title)
 
         for (item in note.items.filter { isNew(sbn, note, it) }) {
             val unwanted = when {
@@ -173,15 +173,16 @@ class ReaderService : NotificationListenerService() {
         changed?.invoke()
     }
 
+    /** One message in full, also when only names are read. */
     fun readAgain(what: Announcement) {
         stopSpeaking()
-        again(what)
+        again(what.copy(nameOnly = false))
         changed?.invoke()
     }
 
     private fun again(what: Announcement) {
         fun same(a: Announcement) = a.app == what.app && a.chat == what.chat && a.sender == what.sender && a.text == what.text
-        for (h in recent) if (h.missed && same(h.what)) { h.missed = false; h.why = null }
+        for (h in recent) if (same(h.what)) { h.missed = false; h.why = null }
         speaker.say(what.copy(asked = true))
     }
 
@@ -242,7 +243,8 @@ class ReaderService : NotificationListenerService() {
             // A newer message of the same chat brings its own reminder.
             if (current === this && reminders[key] === what) {
                 reminders.remove(key)
-                if (notNow(important = true) == null) speaker.say(what.copy(app = "Reminder, ${what.app}"))
+                val chat = what.chat.takeUnless { it.equals(what.app, ignoreCase = true) }.orEmpty()
+                if (store.flag(Store.REMIND, false) && notNow(important = true) == null) speaker.say(what.copy(app = "Reminder, ${what.app}", chat = chat))
             }
         }, main)
     }

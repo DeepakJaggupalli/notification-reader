@@ -36,7 +36,7 @@ class SettingsActivity : Page() {
         what.flag("Say only who it is from", Store.NAME_ONLY, false, "Not the message itself.")
         what.flag("Keep it short", Store.SHORT, false, "Long messages are cut. Many messages from one chat become one sentence.")
         what.flag("Leave out emojis", Store.NO_EMOJI, false)
-        what.flag("Hide OTPs and codes", Store.OTP, true, "You hear who sent it, but not the code.")
+        what.flag("Hide OTPs and codes", Store.OTP, true, "Passwords too. You hear who sent it, but not the code.")
         what.flag(
             "Skip group chats", Store.SKIP_GROUPS, false,
             "Groups with a star, and messages with one of your words, are still read."

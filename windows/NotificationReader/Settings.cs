@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace NotificationReader;
@@ -21,13 +22,14 @@ public sealed class Settings
     /// <summary>What the user typed: words that are always read, words that are never read, and words to say in another way.</summary>
     public string Words = "", Skip = "", SayAs = Logic.ShortForms;
 
-    // Choices for this laptop only.
-    public bool Enabled = true, LeaveChats, QuietDnd = true, QuietLocked = true, QuietMic = true, QuietUsing, ReadKey, TrayHintShown;
-    public string Voice = "";
-    /// <summary>What the user typed for an app: chats, groups and people to read when not every chat is read.</summary>
+    /// <summary>What the user typed for an app: chats, groups and people to read when not every chat is read. The phone app does not know these.</summary>
     public Dictionary<string, string> Typed = new();
-    /// <summary>Apps and chats that have sent something, only used to show choices.</summary>
-    public Dictionary<string, SortedSet<string>> Seen = new();
+
+    // Choices for this laptop only.
+    public bool Enabled = true, LeaveChats, QuietDnd = true, QuietLocked = true, QuietMic = true, QuietUsing, ReadKey, LastKey, TrayHintShown;
+    public string Voice = "";
+    /// <summary>Apps and chats that have sent something, the newest chat at the end. Only used to show choices.</summary>
+    public Dictionary<string, List<string>> Seen = new();
 
     string? path;
 
@@ -62,12 +64,18 @@ public sealed class Settings
         if (!Seen.TryGetValue(app, out var chats))
         {
             if (Seen.Count >= 300) return false;
-            Seen[app] = chats = new SortedSet<string>(StringComparer.CurrentCultureIgnoreCase);
+            Seen[app] = chats = new List<string>();
             changed = true;
         }
-        if (!string.IsNullOrWhiteSpace(chat) && chats.Count < 300) changed |= chats.Add(chat);
-        return changed;
+        if (string.IsNullOrWhiteSpace(chat)) return changed;
+        var isNew = chats.RemoveAll(c => c.Equals(chat, StringComparison.CurrentCultureIgnoreCase)) == 0;
+        chats.Add(chat);
+        // The one that was quiet for the longest time makes room, but not one the user chose or switched off.
+        if (chats.Count > 300 && chats.FindIndex(c => !HasChoice(app, c)) is >= 0 and var old) chats.RemoveAt(old);
+        return changed || isNew;
     }
+
+    bool HasChoice(string app, string chat) => IsImportant(app, chat) || Chats.TryGetValue(app, out var r) && (r.On.Contains(chat) || r.Off.Contains(chat));
 
     public static Settings Load()
     {
@@ -76,13 +84,22 @@ public sealed class Settings
         return Load(File.Exists(inProfile) && !File.Exists(beside) || !CanWrite(Path.GetDirectoryName(beside)!) ? inProfile : beside);
     }
 
+    /// <summary>Throws when the file is there but cannot be opened. Starting with other choices would read what the user does not want to hear.</summary>
     public static Settings Load(string file)
     {
         var s = new Settings();
-        try { if (File.Exists(file)) s.Read(File.ReadAllText(file), wholeFile: true); }
+        var text = File.Exists(file) ? Open(file) : null;
+        try { if (text != null) s.Read(text, wholeFile: true); }
         catch (Exception) { TryCopy(file, file + ".damaged"); s = new Settings(); }
         s.path = file;
         return s;
+    }
+
+    static string Open(string file)
+    {
+        for (var tries = 1; ; tries++)
+            try { return File.ReadAllText(file); }
+            catch (IOException) when (tries < 20) { Thread.Sleep(250); } // another program has it open
     }
 
     public void Save()
@@ -130,14 +147,14 @@ public sealed class Settings
             ["apps"] = Of(Apps),
             ["chats"] = Chats.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => Of(p.Value)),
             ["important"] = Important.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => (object)p.Value.ToArray()),
-            ["words"] = Words, ["skip"] = Skip, ["say"] = SayAs,
+            ["words"] = Words, ["skip"] = Skip, ["say"] = SayAs, ["typed"] = Typed,
         };
         if (wholeFile)
         {
             o["laptop"] = new Dictionary<string, object>
             {
                 ["enabled"] = Enabled, ["leaveChats"] = LeaveChats, ["quietDnd"] = QuietDnd, ["quietLocked"] = QuietLocked,
-                ["quietMic"] = QuietMic, ["quietUsing"] = QuietUsing, ["readKey"] = ReadKey, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice, ["typed"] = Typed,
+                ["quietMic"] = QuietMic, ["quietUsing"] = QuietUsing, ["readKey"] = ReadKey, ["lastKey"] = LastKey, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice,
             };
             o["seen"] = Seen.ToDictionary(p => p.Key, p => (object)p.Value.ToArray());
         }
@@ -156,18 +173,22 @@ public sealed class Settings
         Speed = Number(s, "speed", 100, 50, 200); Volume = Number(s, "volume", 100, 10, 100);
         Apps = RuleOf(Get(o, "apps"));
         Chats = Map(Get(o, "chats")).ToDictionary(p => p.Key, p => RuleOf(p.Value));
-        // Files of version 1.1 do not have these.
-        foreach (var p in Map(Get(o, "important"))) Important[p.Key] = new SortedSet<string>(Names(p.Value), StringComparer.Ordinal);
+        // Older files do not have all of these.
+        if (Get(o, "important") is Dictionary<string, object> stars)
+            Important = stars.ToDictionary(p => p.Key, p => new SortedSet<string>(Names(p.Value), StringComparer.Ordinal));
+        if ((Get(o, "typed") ?? Get(Map(Get(o, "laptop")), "typed")) is Dictionary<string, object> typed)
+            Typed = typed.ToDictionary(p => p.Key, p => p.Value as string ?? "");
         Words = Get(o, "words") as string ?? Words; Skip = Get(o, "skip") as string ?? Skip; SayAs = Get(o, "say") as string ?? SayAs;
         if (!wholeFile) return;
         var l = Map(Get(o, "laptop"));
         Enabled = Flag(l, "enabled", true); LeaveChats = Flag(l, "leaveChats", false);
         QuietDnd = Flag(l, "quietDnd", true); QuietLocked = Flag(l, "quietLocked", true);
         QuietMic = Flag(l, "quietMic", true); QuietUsing = Flag(l, "quietUsing", false);
-        ReadKey = Flag(l, "readKey", false); TrayHintShown = Flag(l, "trayHintShown", false);
+        ReadKey = Flag(l, "readKey", false); LastKey = Flag(l, "lastKey", false); TrayHintShown = Flag(l, "trayHintShown", false);
         Voice = Get(l, "voice") as string ?? "";
-        Typed = Map(Get(l, "typed")).ToDictionary(p => p.Key, p => p.Value as string ?? "");
-        Seen = Map(Get(o, "seen")).ToDictionary(p => p.Key, p => new SortedSet<string>(Names(p.Value), StringComparer.CurrentCultureIgnoreCase));
+        Seen = Map(Get(o, "seen")).ToDictionary(p => p.Key, p => Names(p.Value).ToList());
+        // Earlier versions also kept first lines that hold a code.
+        foreach (var p in Seen.Where(p => !Reader.HasChatName(p.Key, Logic.IsChatApp(p.Key)))) p.Value.RemoveAll(name => Logic.CodeInTitle(name, ""));
     }
 
     static object? Get(Dictionary<string, object> o, string key) => o.TryGetValue(key, out var v) ? v : null;

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
@@ -16,6 +17,7 @@ namespace NotificationReader;
 sealed class TeamsPopups
 {
     public const string App = "Microsoft Teams";
+    const string WindowType = "TeamsWebView";
     const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
     /// <summary>A bar or a small window of a running call has one of these buttons. It is not a message.</summary>
@@ -51,7 +53,8 @@ sealed class TeamsPopups
                 {
                     var fresh = NewIn(old != null && old.TryGetValue(chat.Key, out var lines) ? lines : new(), chat.Value);
                     if (fresh.Count == 0) continue;
-                    var (title, text) = Split(fresh);
+                    // Teams marked the name, so a time at the end belongs to it: "Stand-up 10:30".
+                    var (title, text) = chat.Key.Length > 0 && fresh.Count > 1 ? (fresh[0], string.Join(". ", fresh.Skip(1))) : Split(fresh);
                     messages.Add((title, text, IsGroup(chat.Key)));
                 }
             }
@@ -60,12 +63,20 @@ sealed class TeamsPopups
         return messages;
     }
 
+    /// <summary>True while the user has a window of Teams in front.</summary>
+    public static bool InFront()
+    {
+        var type = new StringBuilder(WindowType.Length + 2);
+        GetClassName(GetForegroundWindow(), type, type.Capacity);
+        return type.ToString() == WindowType;
+    }
+
     /// <summary>The pop-ups on the screen: Teams windows without a frame that stay on top and are not in the taskbar.</summary>
     static List<IntPtr> Open()
     {
         const int style = -16, extraStyle = -20, frame = 0x00C00000, onTopAndNotInTaskbar = 0x88;
         var open = new List<IntPtr>();
-        for (var h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "TeamsWebView", null)) != IntPtr.Zero;)
+        for (var h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, WindowType, null)) != IntPtr.Zero;)
             if (IsWindowVisible(h) && (GetWindowLong(h, extraStyle) & onTopAndNotInTaskbar) == onTopAndNotInTaskbar && (GetWindowLong(h, style) & frame) == 0) open.Add(h);
         return open;
     }
@@ -197,6 +208,8 @@ sealed class TeamsPopups
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string? title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder type, int size);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int what);
 }

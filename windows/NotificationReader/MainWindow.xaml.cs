@@ -60,7 +60,7 @@ public partial class MainWindow : Window
     {
         settings.Enabled = on;
         settings.Save();
-        if (!on) speaker.Stop();
+        reader.Quieten();
         Refresh();
     }
 
@@ -90,7 +90,7 @@ public partial class MainWindow : Window
                 var count = await reader.ReadDrawer();
                 if (count == 0) { last.Text = "Nothing to read right now."; last.Visibility = Visibility.Visible; }
             }),
-            Button("Stop talking", false, speaker.Stop), first: 1.6);
+            Button("Stop talking", false, () => reader.Stop()), first: 1.6);
         recent = Button("Recent", false, () => ShowPage("Recent"));
         pause = Button("Pause", false, () => { if (reader.Paused) reader.Pause(DateTime.MinValue); else ShowPage("Pause"); });
         Pair(top, recent, pause, first: 1.6);
@@ -171,7 +171,7 @@ public partial class MainWindow : Window
     {
         Note(Sub, reader.Recent.Count == 0
             ? "Nothing yet. New notifications appear here."
-            : "Click one to hear it in full. This list is never saved, so it is empty after a restart.").Margin = new Thickness(4, 0, 4, 8);
+            : "Click one to hear it in full, or the dots to choose what is read from now on. This list is never saved, so it is empty after a restart.").Margin = new Thickness(4, 0, 4, 8);
         if (reader.Recent.Count == 0) return;
         var missed = reader.Missed.Count;
         if (missed > 0) Action(Sub, $"Read what I missed ({missed})", true, reader.ReadMissed);
@@ -179,14 +179,52 @@ public partial class MainWindow : Window
         foreach (var h in reader.Recent)
         {
             var a = h.What;
+            var chat = !a.Hidden || Reader.HasName(a.App, a.Chat, a.Text, a.IsChat) ? a.Chat : "";
             var text = (a.Sender.Length > 0 ? a.Sender + ": " : "") + (a.Hidden ? "a code" : a.Text);
             var lines = new StackPanel();
-            lines.Children.Add(Small(string.Join(" · ", new[] { a.App, a.Chat }.Where(s => s.Length > 0).Distinct())));
+            lines.Children.Add(Small(string.Join(" · ", new[] { a.App, chat }.Where(s => s.Length > 0).Distinct())));
             lines.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 58, Margin = new Thickness(0, 2, 0, 2) });
             lines.Children.Add(Small($"{h.Time:t} · " + (h.Why == null ? "Read aloud" : "Not read, because " + h.Why)));
-            AddRow(card, $"{a.App} {a.Chat} {text}", lines, () => reader.ReadAgain(a));
+            var row = new DockPanel();
+            var more = new Button { Style = (Style)FindResource("More") };
+            AutomationProperties.SetName(more, $"Choices for {a.App} {chat}".Trim());
+            more.Click += (_, _) => OpenChoices(more, a);
+            DockPanel.SetDock(more, Dock.Right);
+            row.Children.Add(more);
+            AddRow(row, $"{a.App} {chat} {text}", lines, () => reader.ReadAgain(a));
+            card.Children.Add(row);
         }
         Action(Sub, "Clear this list", false, reader.Forget);
+    }
+
+    internal ContextMenu? Choices;
+
+    /// <summary>The choices for the chat and the app of a message that just came in.</summary>
+    void OpenChoices(Button at, Announcement a)
+    {
+        var menu = Choices = new ContextMenu { PlacementTarget = at, Placement = PlacementMode.Bottom, FontSize = 14 };
+        void Add(string name, bool on, Action<bool> change)
+        {
+            var item = new MenuItem { Header = new TextBlock { Text = name }, IsCheckable = true, IsChecked = on };
+            AutomationProperties.SetName(item, name);
+            item.Click += (_, _) => { change(item.IsChecked); settings.Save(); Refresh(); };
+            menu.Items.Add(item);
+        }
+        if (Reader.HasName(a.App, a.Chat, a.Text, a.IsChat))
+        {
+            var skipped = settings.SkipGroups && a.Sender.Length > 0;
+            if (!settings.IsTyped(a.App, a.Chat))
+                Add($"Read {a.Chat}", skipped ? settings.IsChosen(a.App, a.Chat) : settings.ChatOn(a.App, a.Chat), on =>
+                {
+                    settings.ChatRule(a.App).Set(a.Chat, on);
+                    // While group chats are skipped, only a star makes a difference.
+                    if (!on || skipped) settings.SetImportant(a.App, a.Chat, on);
+                });
+            Add("Important, also in quiet times", settings.IsImportant(a.App, a.Chat), on => settings.SetImportant(a.App, a.Chat, on));
+            menu.Items.Add(new Separator());
+        }
+        Add($"Read {a.App}", settings.Apps.IsOn(a.App), on => settings.Apps.Set(a.App, on));
+        menu.IsOpen = true;
     }
 
     void BuildPause()
@@ -227,7 +265,8 @@ public partial class MainWindow : Window
         Toggle(top, "Read every app",
             settings.Apps.Default ? "Switch off the apps you do not want." : "Only the apps you switch on are read.",
             settings.Apps.Default, v => { settings.Apps.Default = v; DrawPage(); });
-        Toggle(top, "Skip group chats", "In WhatsApp and Teams. Groups you chose by name or gave a star, and messages with one of your words, are still read.", settings.SkipGroups, v => settings.SkipGroups = v);
+        Toggle(top, "Skip group chats", "In WhatsApp, Teams and Telegram. Still read: groups with a star, groups you chose while \"Read every chat\" is off, and messages with one of your words.",
+            settings.SkipGroups, v => { settings.SkipGroups = v; FillApps(); });
         var box = Box("Find an app", find);
         box.TextChanged += (_, _) => { find = box.Text; FillApps(); };
         Sub.Children.Add(new TextBlock { Text = "Find an app", Style = (Style)FindResource("Heading") });
@@ -273,7 +312,7 @@ public partial class MainWindow : Window
             more.Content = Words($"{(show ? "Hide" : "Choose")} {kinds}");
             AutomationProperties.SetName(more, $"{(show ? "Hide" : "Choose")} {kinds} in {app}");
         }
-        Toggle(card, app, null, settings.Apps.IsOn(app), v =>
+        Toggle(card, app, Logic.IsBrowser(app) ? "Also the websites that send notifications through it." : null, settings.Apps.IsOn(app), v =>
         {
             settings.Apps.Set(app, v);
             more.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
@@ -315,7 +354,9 @@ public partial class MainWindow : Window
             return;
         }
         Note(list, (rule.Default ? "" : "Or choose from this list. ") + "Give important ones a star. They are read even in quiet times.");
-        foreach (var chat in seen)
+        if (rule.Default && settings.SkipGroups && (app == "WhatsApp" || app == TeamsPopups.App || app.StartsWith("Telegram", StringComparison.OrdinalIgnoreCase)))
+            Note(list, "Group chats are skipped now, even when their switch is on here. Give a group a star to hear it.");
+        foreach (var chat in seen.OrderBy(c => c, StringComparer.CurrentCultureIgnoreCase).ToList())
         {
             var row = new DockPanel();
             var star = new ToggleButton { IsChecked = settings.IsImportant(app, chat), Style = (Style)FindResource("Star") };
@@ -342,8 +383,8 @@ public partial class MainWindow : Window
         Toggle(what, "Say only who it is from", "Not the message itself.", settings.NameOnly, v => settings.NameOnly = v);
         Toggle(what, "Keep it short", "Long messages are cut. Many messages from one chat become one sentence.", settings.Short, v => settings.Short = v);
         Toggle(what, "Leave out emojis", null, settings.NoEmoji, v => settings.NoEmoji = v);
-        Toggle(what, "Hide OTPs and codes", "You hear who sent it, but not the code.", settings.Otp, v => settings.Otp = v);
-        Toggle(what, "Remind me of important messages", "You hear them once more if they are still in the notification centre after 5 minutes.", settings.Remind, v => settings.Remind = v);
+        Toggle(what, "Hide OTPs and codes", "Passwords too. You hear who sent it, but not the code.", settings.Otp, v => settings.Otp = v);
+        Toggle(what, "Remind me of important messages", "You hear them once more after 5 minutes if they are still in the notification centre or, for Teams, if you did not open Teams.", settings.Remind, v => settings.Remind = v);
 
         var words = Card(Sub, "Your words");
         Field(words, "Words to listen for", "A message with one of these words is read even in quiet times, and even from a chat you switched off. Put commas between the words.", settings.Words, v => settings.Words = v);
@@ -354,7 +395,7 @@ public partial class MainWindow : Window
     void BuildQuietTimes()
     {
         var quiet = Card(Sub);
-        Toggle(quiet, "Only with headphones or Bluetooth", null, settings.Headphones, v => settings.Headphones = v);
+        Toggle(quiet, "Only with headphones", "With a cable, USB or Bluetooth. A loudspeaker does not count.", settings.Headphones, v => settings.Headphones = v);
         Toggle(quiet, "Obey Do not disturb", "Windows also turns it on for full-screen films, games and presentations.", settings.QuietDnd, v => settings.QuietDnd = v);
         Toggle(quiet, "Stay quiet while the laptop is locked", null, settings.QuietLocked, v => settings.QuietLocked = v);
         Toggle(quiet, "Stay quiet while the microphone is in use", "Keeps your messages out of calls.", settings.QuietMic, v => settings.QuietMic = v);
@@ -363,7 +404,7 @@ public partial class MainWindow : Window
         Pair(quiet,
             Time("From", settings.QuietStart, v => settings.QuietStart = v),
             Time("Until", settings.QuietEnd, v => settings.QuietEnd = v));
-        Note(Sub, "Important chats and messages with one of your words are read even in quiet times, but not while the laptop is locked or the microphone is in use. Give a chat its star under Apps and chats.").Margin = new Thickness(4, 12, 4, 0);
+        Note(Sub, "Important chats and messages with one of your words are read even in quiet times, but not while the laptop is locked, the microphone is in use or the sound is off. Give a chat its star under Apps and chats.").Margin = new Thickness(4, 12, 4, 0);
 
         Toggle(Card(Sub, "Afterwards"), "Tell me what I missed", "As soon as the quiet time is over, for example when you unlock the laptop or a call ends. You can also find it all under Recent.", settings.CatchUp, v => settings.CatchUp = v);
     }
@@ -378,14 +419,11 @@ public partial class MainWindow : Window
         voice.Children.Add(pick);
         Slide(voice, "Speed", 50, 200, settings.Speed, v => settings.Speed = v);
         Slide(voice, "Volume", 10, 100, settings.Volume, v => settings.Volume = v);
-        Action(voice, "Test voice", true, () =>
-        {
-            speaker.Stop();
-            speaker.Say(new Announcement("WhatsApp", "Family", "Ravi", "This is how your messages will sound.") { Asked = true }, settings);
-        });
+        Action(voice, "Test voice", true, () => reader.ReadAgain(new Announcement("WhatsApp", "Family", "Ravi", "This is how your messages will sound.")));
 
         var keys = Card(Sub, "Shortcut keys, in every program");
         Note(keys, "Ctrl + Alt + S stops the voice while it is talking.");
+        Toggle(keys, "Ctrl + Alt + L says the last one again", "Leave this off if another program uses these keys.", settings.LastKey, v => settings.LastKey = v);
         Toggle(keys, "Ctrl + Alt + R reads my notifications now", "Leave this off if another program uses these keys.", settings.ReadKey, v => settings.ReadKey = v);
     }
 
@@ -403,7 +441,7 @@ public partial class MainWindow : Window
         var updates = Card(Sub, "New versions");
         Note(updates, $"You have version {GetType().Assembly.GetName().Version.ToString(3)}.");
         Action(updates, "Look for updates", false, () => Browse("https://github.com/DeepakJaggupalli/notification-reader/releases/latest"));
-        Note(updates, "This opens your browser. The app itself never uses the internet.");
+        Note(updates, "This opens your browser. Download NotificationReader.exe there and open it. It offers to take the place of this version, and your choices stay. The app itself never uses the internet.");
     }
 
     static void Browse(string address) => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });

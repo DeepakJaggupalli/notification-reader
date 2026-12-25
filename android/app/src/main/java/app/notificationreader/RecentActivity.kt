@@ -59,7 +59,8 @@ class RecentActivity : Page() {
             row.addView(lines, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             fun line(s: String, most: Int, muted: Boolean = true) =
                 lines.line(s, muted).apply { shorten(most); setPadding(0, dp(1), 0, dp(1)) }
-            line(listOf(a.app, a.chat, a.sender).filter(String::isNotBlank).distinct().joinToString(" · "), 1)
+            val chat = if (a.hidden && !a.isChat && Logic.codeInTitle(a.chat, a.text)) "" else a.chat
+            line(listOf(a.app, chat, a.sender).filter(String::isNotBlank).distinct().joinToString(" · "), 1)
             line(if (a.hidden) "A code" else a.text.ifBlank { "No text" }, 3, muted = false)
             val time = DateFormat.getTimeFormat(this).format(Date(h.time))
             line(time + if (h.why == null) " · Read aloud" else " · Not read, because ${h.why}", 2)

@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
@@ -24,12 +25,19 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "NotificationReader.Show", out var first);
-        // Already running: show that window instead of starting a second reader.
-        if (!first) { show.Set(); return; }
-
         var log = Array.IndexOf(args, "--log");
         if (log >= 0 && log + 1 < args.Length) Log.To(Path.GetFullPath(args[log + 1]));
+
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "NotificationReader.Show", out var first);
+        // A test leaves the user's own copy alone.
+        if (!Log.IsOn && Update.OlderCopy() is { } old && Update.IsWanted(old))
+        {
+            show.Dispose(); // or the copy that starts now would take this one for a running reader
+            Update.Replace(old, args);
+            return;
+        }
+        // Already running: show that window instead of starting a second reader. The user opened this one, so only this one can let it come to the front.
+        if (!first) { AllowSetForegroundWindow(-1); show.Set(); return; }
 
         Log.Write("START " + Environment.OSVersion.Version);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -44,7 +52,15 @@ public static class Program
         // The graphics driver would double the memory of the app, and a window this simple does not need it.
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
 
-        var settings = Settings.Load();
+        Settings settings;
+        try { settings = Settings.Load(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show("The file with your choices cannot be opened. Close the program that uses it, and start this app again.\n\n" + e.Message, "Notification Reader");
+            return;
+        }
+        // The folder was moved: Windows would not find the app any more.
+        if (!Log.IsOn && StartsFrom is { } from && !File.Exists(from)) StartsWithWindows = true;
         using var speaker = new Speaker(args.Contains("--silent"));
         using var reader = new Reader(settings, speaker);
         if (Log.IsOn) reader.RemindAfter = TimeSpan.FromSeconds(15);
@@ -55,16 +71,23 @@ public static class Program
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.Dispatcher.BeginInvoke(new Action(window.Open)), null, -1, false);
         reader.Start();
         if (!args.Contains("--tray")) window.Open();
-        app.Run();
+        // Not app.Run(): that ends the app as soon as Windows asks whether it may shut down, also when the user then cancels it.
+        Dispatcher.Run();
     }
 
-    public static bool StartsWithWindows
+    /// <summary>The copy that starts with Windows, if any.</summary>
+    public static string? StartsFrom
     {
         get
         {
             using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-            return k?.GetValue(RunName) is string s && s.StartsWith($"\"{Exe}\"", StringComparison.OrdinalIgnoreCase);
+            return (k?.GetValue(RunName) as string)?.Split('"') is { Length: > 1 } parts ? parts[1] : null;
         }
+    }
+
+    public static bool StartsWithWindows
+    {
+        get => Exe.Equals(StartsFrom, StringComparison.OrdinalIgnoreCase);
         set
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunKey);
@@ -72,7 +95,9 @@ public static class Program
         }
     }
 
-    static string Exe => System.Reflection.Assembly.GetExecutingAssembly().Location;
+    public static string Exe => System.Reflection.Assembly.GetExecutingAssembly().Location;
+
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
 }
 
 /// <summary>The icon near the clock and its menu.</summary>
@@ -89,9 +114,10 @@ sealed class Tray : IDisposable
         menu.Items.Add(enabled);
         menu.Items.Add(pause);
         menu.Items.Add("Read my notifications now", null, async (_, _) => await reader.ReadDrawer());
-        menu.Items.Add("Stop talking", null, (_, _) => speaker.Stop());
+        menu.Items.Add("Say the last one again", null, (_, _) => reader.ReadLast());
+        menu.Items.Add("Stop talking", null, (_, _) => reader.Stop());
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Exit", null, (_, _) => { speaker.Stop(); app.Shutdown(); });
+        menu.Items.Add("Exit", null, (_, _) => { speaker.Stop(); app.Dispatcher.InvokeShutdown(); });
         menu.Opening += (_, _) =>
         {
             enabled.Checked = settings.Enabled;

@@ -7,8 +7,8 @@ using System.Windows.Threading;
 namespace NotificationReader;
 
 /// <summary>
-/// Keys that work in every program: Ctrl+Alt+S stops the voice, and Ctrl+Alt+R reads the notifications now.
-/// Other programs may use the same keys, so S is only taken while it is talking and R only when the user asks for it.
+/// Keys that work in every program: Ctrl+Alt+S stops the voice, Ctrl+Alt+L says the last one again, and Ctrl+Alt+R reads the notifications now.
+/// Other programs may use the same keys, so S is only taken while it is talking, and the others only when the user asks for it.
 /// </summary>
 sealed class HotKeys : IDisposable
 {
@@ -28,7 +28,7 @@ sealed class HotKeys : IDisposable
         Update();
     }
 
-    void Update() => Take('R', settings.ReadKey);
+    void Update() { Take('R', settings.ReadKey); Take('L', settings.LastKey); }
     void Talking(bool now) => window.BeginInvoke(new Action(() => Take('S', now)));
 
     void Take(char key, bool on)
@@ -45,7 +45,8 @@ sealed class HotKeys : IDisposable
         handled = true;
         var key = (char)(int)message.wParam;
         Log.Write("KEY " + key);
-        if (key == 'S') speaker.Stop();
+        if (key == 'S') reader.Stop();
+        if (key == 'L') reader.ReadLast();
         if (key == 'R') _ = reader.ReadDrawer();
     }
 
@@ -54,8 +55,7 @@ sealed class HotKeys : IDisposable
         speaker.TalkingChanged -= Talking;
         settings.Saved -= Update;
         ComponentDispatcher.ThreadPreprocessMessage -= Pressed;
-        Take('R', false);
-        Take('S', false);
+        foreach (var key in "RLS") Take(key, false);
     }
 
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, int modifiers, int key);

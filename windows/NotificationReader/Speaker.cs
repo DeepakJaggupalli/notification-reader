@@ -18,8 +18,13 @@ public sealed class Speaker : IDisposable
     /// <summary>What still has to be said. Also the lock for everything the two threads share.</summary>
     readonly List<Announcement> queue = new();
     readonly ManualResetEventSlim stop = new(false);
+    readonly Thread thread;
     readonly bool silent;
     Options options = new(100, 100, "", new SpeechStyle());
+    /// <summary>What is being said right now.</summary>
+    Announcement? current;
+    /// <summary>What was said last, or is being said.</summary>
+    public Announcement? Last { get; private set; }
     bool talking, closed;
     string? problem;
 
@@ -32,8 +37,12 @@ public sealed class Speaker : IDisposable
     public Speaker(bool silent)
     {
         this.silent = silent;
-        new Thread(Run) { IsBackground = true, Name = "Speaker" }.Start();
+        thread = new Thread(Run) { IsBackground = true, Name = "Speaker" };
+        thread.Start();
     }
+
+    /// <summary>True while something is being said or waits for it.</summary>
+    public bool Busy { get { lock (queue) return current != null || queue.Count > 0; } }
 
     public static IReadOnlyList<VoiceInformation> Voices() => SpeechSynthesizer.AllVoices;
 
@@ -48,10 +57,20 @@ public sealed class Speaker : IDisposable
         }
     }
 
-    /// <summary>Stops the current sentence and forgets the waiting ones.</summary>
-    public void Stop()
+    /// <summary>Stops the current sentence and forgets the waiting ones, or only those that match. Returns what was not said to the end.</summary>
+    public List<Announcement> Stop(Predicate<Announcement>? which = null)
     {
-        lock (queue) { queue.Clear(); stop.Set(); }
+        which ??= _ => true;
+        lock (queue)
+        {
+            var left = queue.FindAll(which);
+            queue.RemoveAll(which);
+            if (current == null || !which(current)) return left;
+            left.Insert(0, current);
+            current = null;
+            stop.Set();
+            return left;
+        }
     }
 
     /// <summary>Waits for the next one. Null when the app closes.</summary>
@@ -59,13 +78,14 @@ public sealed class Speaker : IDisposable
     {
         lock (queue)
         {
+            current = null;
             if (queue.Count == 0) Tell(false);
             while (queue.Count == 0 && !closed) Monitor.Wait(queue);
             how = options;
             if (closed) return null;
             Tell(true);
             stop.Reset();
-            return Logic.Next(queue, how.Style.Short);
+            return Last = current = Logic.Next(queue, how.Style.Short);
         }
     }
 
@@ -151,9 +171,11 @@ public sealed class Speaker : IDisposable
     static TimeSpan Length(byte[] wave, int size) =>
         TimeSpan.FromSeconds(Math.Max(0, size - 44) / (double)Math.Max(1, BitConverter.ToInt32(wave, 28)));
 
+    /// <summary>Waits for the end, because the speech engine of Windows crashes when two voices work at the same time.</summary>
     public void Dispose()
     {
         lock (queue) { closed = true; queue.Clear(); stop.Set(); Monitor.Pulse(queue); }
+        thread.Join(5000);
     }
 }
 

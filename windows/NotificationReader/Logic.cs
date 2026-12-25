@@ -15,6 +15,10 @@ public sealed record Announcement(
     public bool Asked { get; init; }
     /// <summary>Goes before everything else that waits.</summary>
     public bool Important { get; init; }
+    /// <summary>How many messages this one stands for.</summary>
+    public int Count { get; init; } = 1;
+    /// <summary>Set when this is said once more because nobody has opened it. It is the number that Windows gave the notification.</summary>
+    public uint? Reminder { get; init; }
 }
 
 /// <summary>How the user wants things to be said. Say holds words that are said in another way.</summary>
@@ -58,19 +62,49 @@ public static class Logic
     const int Limit = 1000, ShortLimit = 160;
     const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
+    // ---- codes and passwords
+
+    const string Secret = "(?:otps?|codes?|passcodes?|passwords?|pwd|[mtu]?-?pins?)";
+    /// <summary>A code of letters with digits (K3P-9XQ) or of capital letters (ABC-XYZ).</summary>
+    const string Mixed = @"(?:(?=[^\s0-9]*[0-9])(?=\S*[A-Za-z])[^\s.]{4,}|(?-i:[A-Z]{3,5}-[A-Z]{3,5})(?![A-Za-z0-9]))";
+    const string Pairs = "[0-9]{2}(?:[ -][0-9]{2}){2,3}(?![0-9])", NoYear = "(?<![0-9])(?!(?:19|20)[0-9]{2}(?![0-9]))[0-9]{4,8}(?![0-9])";
+
+    /// <summary>With one of these words, any number of 4 to 8 digits is taken for a code.</summary>
     static readonly Regex CodeWord = new(
-        "(?<![A-Za-z])(otps?|codes?|passcodes?|passwords?|pins?|cvv)(?![A-Za-z])" +
-        "|ओटीपी|कोड|ఓటీపీ|ఓటిపి|కోడ్|ஓடிபி|ಒಟಿಪಿ|ಕೋಡ್|ഒടിപി|ওটিপি|ઓટીપી|ਓਟੀਪੀ", NoCase);
-    static readonly Regex Digits = new("(?<![0-9])([0-9]{4,8}|[0-9]{3}[- ][0-9]{3,4}|[0-9](?: [0-9]){3,7})(?![0-9])");
-    static readonly Regex BareCode = new(@"^\s*[0-9]{3}[- ]?[0-9]{3}\s*$");
+        "(?<![A-Za-z])(" + Secret + "|cvv|c[oó]digos?|(?:login|access|security|sign-?in) tokens?)(?![A-Za-z])" +
+        "|ओटीपी|कोड|पासवर्ड|पिन|ఓటీపీ|ఓటిపి|కోడ్|ஓடிபி|ಒಟಿಪಿ|ಕೋಡ್|ഒടിപി|ওটিপি|ઓટીપી|ਓਟੀਪੀ", NoCase);
+    static readonly Regex Digits = new("(?<![0-9])([0-9]{4,8}|[0-9]{3}[- ][0-9]{3,4}|[0-9](?:[ -][0-9]){3,7})(?![0-9])");
+    /// <summary>Nothing but six digits, or "its 482910". An amount such as 150000/- is not a code.</summary>
+    static readonly Regex BareCode = new(@"^[^\p{L}\p{N}₹$€£]*(?:(?:it'?s|here(?: it is)?)[^\p{L}\p{N}₹$€£]+)?[0-9]{3}[- ]?[0-9]{3}[^\p{L}\p{N}₹$€£/]*$", NoCase);
+    static readonly Regex[] Telling = new[]
+    {
+        // the password is Tata@2024, code: K3P-9XQ, the code for the gate is A482
+        "(?<![A-Za-z])" + Secret + @"(?:\s+(?:for|to)\s[^.:\n]{1,40}?)?(?:\s+(?:is|are)\b[\s:]*|\s*[:=]\s*)[('\[]?(?!https?:|www\.)(?:" + Mixed + "|" + Pairs + "|[0-9]{4,12}(?![0-9]))",
+        // K3P-9XQ is your Slack code
+        @"(?<!\S)" + Mixed + @"\s+is\s+(?:your|my|the)\s[^.\n]{0,40}?" + Secret + "(?![A-Za-z])",
+        // the code WDJB-MJHT, login code (K3P-9XQ), otp 48 29 10
+        @"(?<![A-Za-z])(?:otp|codes?|passcode)[\s:.]{1,3}[('\[]?(?:" + Pairs + "|(?-i:[A-Z0-9]{3,5}-[A-Z0-9]{3,5})(?![A-Za-z0-9]))",
+        // password: sunrise, the password is: sunrise
+        @"(?<![A-Za-z])(?:passcode|password|pwd)(?:\s+is)?\s*[:=]\s*(?!https?:|www\.)\S{4,}\s*(?:$|[.,;])",
+        // cvv 482
+        "(?<![A-Za-z])cvv[^0-9]{0,12}[0-9]{3,4}(?![0-9])",
+        // enter 482910
+        @"(?<![A-Za-z])(?:use|enter|type)\s+[0-9]{6}(?![0-9])\s*(?:$|[.,!])",
+        // verification: 482910. Spaces belong to one part only, or a long row of them would take minutes.
+        @"(?<![A-Za-z])verification(?:\s*(?:number|id|no\.?))?(?:\s*[:=])?\s*" + NoYear,
+        // 482910 to verify your login
+        NoYear + @"\s+to\s+(?:verify|log\s?in|sign\s?in|authenticate|confirm\s+(?:your|the)\s+(?:e-?mail|log\s?in|sign|identity|account))(?![A-Za-z])",
+    }.Select(p => new Regex(p, NoCase)).ToArray();
+    static readonly Regex MixedCode = new(@"(?<!\S)" + Mixed, NoCase);
+
     static readonly Regex Url = new(@"(https?://|www\.)\S+", NoCase);
-    static readonly Regex Counter = new(@"\s*\([0-9]+ [^)]*\)\s*$");
+    static readonly Regex Counter = new(@"\s*\([0-9]+ (?:(?:new |unread )?messages?|[^\x00-\x7F][^)]*)\)\s*$", NoCase);
     static readonly Regex Marks = new(@"(?<![\p{L}\p{N}_*~])[*_~]+(?=\S)|(?<=\S)[*_~]+(?![\p{L}\p{N}_*~])");
     static readonly Regex SameEmoji = new("(" + Emoji + "\uFE0F?)\\1+");
+    static readonly Regex OtherScript = new("[\u0600-\u06FF\u0900-\u0D7F]+(?:[\\s\u200C\u200D]+[\u0600-\u06FF\u0900-\u0D7F]+)*");
     static readonly Regex EmojiRun = new(Emoji + "(?:" + Emoji + "|\uFE0F|\u200D)*");
     static readonly Regex Space = new(@"\s+");
     static readonly Regex SentenceEnd = new("[.!?।](?= )");
-    static readonly Regex Domain = new(@"^(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})$", NoCase);
 
     static readonly HashSet<string> ChatApps = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -81,16 +115,6 @@ public static class Logic
 
     static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
         { "google chrome", "microsoft edge", "firefox", "mozilla firefox", "brave", "opera", "opera browser", "vivaldi", "chromium" };
-
-    static readonly Dictionary<string, string> Sites = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["web.whatsapp.com"] = "WhatsApp", ["web.telegram.org"] = "Telegram", ["mail.google.com"] = "Gmail",
-        ["chat.google.com"] = "Google Chat", ["calendar.google.com"] = "Google Calendar", ["teams.microsoft.com"] = "Microsoft Teams",
-        ["teams.cloud.microsoft"] = "Microsoft Teams", ["teams.live.com"] = "Microsoft Teams", ["outlook.cloud.microsoft"] = "Outlook",
-        ["app.slack.com"] = "Slack", ["discord.com"] = "Discord", ["instagram.com"] = "Instagram",
-        ["messenger.com"] = "Messenger", ["facebook.com"] = "Facebook", ["messages.google.com"] = "Messages",
-        ["outlook.live.com"] = "Outlook", ["outlook.office.com"] = "Outlook", ["youtube.com"] = "YouTube",
-    };
 
     /// <summary>Short forms from chats that a voice would spell letter by letter. The user can change this list.</summary>
     public static readonly string ShortForms = string.Join("\n",
@@ -116,11 +140,20 @@ public static class Logic
     /// <summary>Without invisible characters.</summary>
     public static string Plain(string text) => Invisible.Replace(text, "").Trim();
 
-    static bool HasCode(string text) => BareCode.IsMatch(text) || (CodeWord.IsMatch(text) && Digits.IsMatch(text));
+    static bool Tells(string text) => Telling.Any(t => t.IsMatch(text));
+    static bool HasCode(string text) => BareCode.IsMatch(text) || (CodeWord.IsMatch(text) && Digits.IsMatch(text)) || Tells(text);
+    /// <summary>"4829", but not "Flat 4829" or a phone number.</summary>
+    static bool IsShortNumber(string title) => Digits.IsMatch(title) && !title.Any(char.IsLetter) && title.Count(char.IsDigit) <= 8;
 
-    /// <summary>True when the notification carries an OTP or similar code. A chat's name is not part of the message.</summary>
+    /// <summary>True when the notification carries a code or a password. A chat's name is not part of the message.</summary>
     public static bool HidesCode(string title, string text, bool isChat) =>
-        HasCode(text) || (!isChat && (HasCode(title) || (CodeWord.IsMatch(title) && Digits.IsMatch(text))));
+        HasCode(text) || (!isChat && (HasCode(title) || Tells(title + " " + text)
+            || (CodeWord.IsMatch(title) && Digits.IsMatch(text)) || (CodeWord.IsMatch(text) && IsShortNumber(title))));
+
+    static bool HoldsCode(string name) => HasCode(name) || Digits.IsMatch(name) || MixedCode.IsMatch(name);
+
+    /// <summary>True when the title itself holds the code, so it must not be shown or kept either.</summary>
+    public static bool CodeInTitle(string title, string text) => HoldsCode(title) && HidesCode(title, text, isChat: false);
 
     /// <summary>Minutes since midnight. The range may cross midnight.</summary>
     public static bool InQuietHours(int now, int start, int end) =>
@@ -164,6 +197,8 @@ public static class Logic
         var plain = Marks.Replace(Url.Replace(text, "link"), "");
         var t = Space.Replace(emojis ? SameEmoji.Replace(plain, "$1") : EmojiRun.Replace(plain, " "), " ").Trim();
         if (t.Length == 0) return emojis ? text.Trim() : "an emoji";
+        // A voice says nothing at all for "?".
+        if (!t.Any(char.IsLetterOrDigit) && !EmojiRun.IsMatch(t)) return t.Contains("?") ? "question mark" : t.Contains("!") ? "exclamation mark" : "only signs";
         var limit = keepShort ? ShortLimit : Limit;
         if (t.Length <= limit) return t;
         var end = keepShort ? SentenceEnd.Matches(t.Substring(0, limit + 1)).Cast<Match>().Select(m => m.Index).LastOrDefault() : 0;
@@ -188,15 +223,17 @@ public static class Logic
     {
         SpeechStyle how = style ?? new SpeechStyle();
         bool Readable(string s) => Language(s) is not { } tag || canSpeak(tag);
-        string Usable(string s) => Readable(s) && !(a.Hidden && Digits.IsMatch(s)) ? s : "";
+        string Usable(string s) => Readable(s) && !(a.Hidden && HoldsCode(s)) ? s : "";
         string Name(string s)
         {
             var name = CleanName(s);
+            if (!Readable(name)) name = OtherScript.Replace(name, " ") is var rest && rest.Any(char.IsLetterOrDigit) ? CleanName(rest) : "";
             return how.Say != null && how.Say.TryGetValue(name, out var other) ? other : name;
         }
         var app = Name(a.App) is { Length: > 0 } known ? known : "Notification";
         var chat = Usable(Name(a.Chat));
         if (string.Equals(chat, app, StringComparison.OrdinalIgnoreCase)) chat = "";
+        if (a.Reminder != null) app = "Reminder, " + app;
         var who = Usable(Name(a.Sender));
         if (who == chat) who = "";
         var from = (who, chat) switch
@@ -206,12 +243,16 @@ public static class Logic
             (_, "") => $"{app}, {who}",
             _ => $"{app}, {who} in {chat}",
         };
-        var sameChat = a.IsChat && before != null && before.App == a.App && before.Chat == a.Chat;
+        var sameChat = a.IsChat && a.Reminder == null && before != null && before.App == a.App && before.Chat == a.Chat;
         var lead = sameChat && before!.Sender == a.Sender ? "" : sameChat && who.Length > 0 ? $"{who}: " : $"{from}: ";
         if (a.Hidden) return lead + "a code, not read aloud";
         if (a.NameOnly || string.IsNullOrWhiteSpace(a.Text)) return from;
-        if (!Readable(a.Text)) return $"{lead}message in {LanguageName(Language(a.Text))}";
-        return lead + CleanText(a.IsChat ? ReplaceWords(a.Text, how.Say) : a.Text, how.Short && !a.Asked, how.Emojis);
+        string Clean(string s) => CleanText(a.IsChat ? ReplaceWords(s, how.Say) : s, how.Short && !a.Asked, how.Emojis);
+        if (Readable(a.Text)) return lead + Clean(a.Text);
+        // One word that no voice can say must not hide the others.
+        var other = LanguageName(Language(a.Text));
+        var others = OtherScript.Replace(a.Text, " ");
+        return lead + (others.Any(char.IsLetter) ? $"{Clean(others).TrimEnd('.', ',', ' ')}, and some {other}" : $"message in {other}");
     }
 
     /// <summary>Takes the next one to speak. With keepShort, many waiting messages of one chat become one sentence.</summary>
@@ -219,9 +260,11 @@ public static class Logic
     {
         var a = queue[0];
         queue.RemoveAt(0);
-        bool Same(Announcement b) => b.IsChat && !b.Asked && b.App == a.App && b.Chat == a.Chat;
+        bool Same(Announcement b) => b.IsChat && !b.Asked && !b.Important && b.App == a.App && b.Chat == a.Chat;
         if (!keepShort || !Same(a) || queue.Count(Same) < 3) return a;
-        return a with { Sender = "", Text = $"{queue.RemoveAll(Same) + 1} messages", NameOnly = false, Hidden = false };
+        var count = a.Count + queue.Where(Same).Sum(b => b.Count);
+        queue.RemoveAll(Same);
+        return a with { Sender = "", Text = $"{count} messages", Count = count, NameOnly = false, Hidden = false };
     }
 
     /// <summary>What was missed, counted by app: one name for each notification.</summary>
@@ -264,19 +307,8 @@ public static class Logic
         _ => "another language",
     };
 
+    public static bool IsBrowser(string app) => Browsers.Contains(app.Trim());
+
     /// <summary>Apps people often have on both the phone and the laptop.</summary>
     public static bool IsChatApp(string app) => ChatApps.Contains(app.Trim());
-
-    /// <summary>Browser notifications end with the website. The website is the real app, for example WhatsApp Web.</summary>
-    public static (string App, List<string> Texts) Origin(string app, IReadOnlyList<string> texts)
-    {
-        var all = texts.ToList();
-        if (all.Count < 2 || !Browsers.Contains(app.Trim())) return (app, all);
-        var m = Domain.Match(all[all.Count - 1].Trim());
-        // "report.pdf" looks like a website too, but a download has only a title and a file name.
-        if (!m.Success || all.Count < 3) return (app, all);
-        var site = m.Groups[1].Value.ToLowerInvariant();
-        all.RemoveAt(all.Count - 1);
-        return (Sites.TryGetValue(site, out var known) ? known : site, all);
-    }
 }

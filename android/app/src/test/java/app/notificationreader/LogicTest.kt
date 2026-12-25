@@ -18,6 +18,9 @@ class LogicTest {
     @Test fun codes() = objects("codes").forEach {
         assertEquals(it.toString(), it.getBoolean("hidden"), Logic.hidesCode(it.getString("title"), it.getString("text"), it.getBoolean("chat")))
     }
+    @Test fun titles() = objects("titles").forEach {
+        assertEquals(it.toString(), it.getBoolean("code"), Logic.codeInTitle(it.getString("title"), it.getString("text")))
+    }
     @Test fun quietHours() = objects("quiet").forEach {
         assertEquals(it.toString(), it.getBoolean("quiet"), Logic.inQuietHours(it.getInt("now"), it.getInt("start"), it.getInt("end")))
     }
@@ -42,8 +45,9 @@ class LogicTest {
     }
     @Test fun queues() = objects("queues").forEach {
         val list = it.getJSONArray("queue")
-        val queue = (0 until list.length()).map { i -> strings(list.getJSONArray(i)) }.map { (app, chat, sender, text) ->
-            Announcement(app, chat, sender, text, isChat = app == "WhatsApp", asked = it.optBoolean("asked"))
+        val queue = (0 until list.length()).map { i ->
+            val (app, chat, sender, text) = strings(list.getJSONArray(i))
+            Announcement(app, chat, sender, text, isChat = app == "WhatsApp", asked = it.optBoolean("asked"), important = it.optInt("important", -1) == i)
         }.toMutableList()
         assertEquals(it.getString("about"), it.getString("next"), Logic.sentence(Logic.next(queue, it.getBoolean("short"))) { true })
         assertEquals(it.getString("about"), it.getInt("left"), queue.size)
@@ -80,6 +84,19 @@ class LogicTest {
         assertEquals(it.toString(), it.getBoolean("is"), r.isOn(name))
         assertFalse(r.with(name, false).isOn(name))
         assertTrue(r.with(name, false).with(name, true).isOn(name))
+    }
+    /** Nothing else is read while the app looks at a text, so a strange one must not take minutes. */
+    @Test fun strangeTextsAreQuick() {
+        val began = System.nanoTime()
+        for (start in listOf("verification", "password", "your code is", "the code", "code for", "cvv", "enter", "https://", "~", "(3"))
+            for (part in listOf(" ", "a", "9", "a ", "9 ", ": ", "- ", "*", "😀", "అ ")) {
+                val text = start + part.repeat(2000) + "x"
+                Logic.hidesCode(text, text, false)
+                Logic.sentence(Announcement(Logic.chatName(text), text, "", text, hidden = true, isChat = true)) { true }
+                val style = SpeechStyle(true, false, Logic.sayAs(Logic.SHORT_FORMS))
+                Logic.sentence(Announcement("WhatsApp", "Family", "", text, isChat = true), null, style) { false }
+                assertTrue("'$start' and many '$part' took too long", System.nanoTime() - began < 30_000_000_000)
+            }
     }
     @Test fun longTextIsCutAtAWord() {
         val s = Logic.cleanText("word ".repeat(400))

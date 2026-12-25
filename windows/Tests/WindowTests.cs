@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +16,7 @@ using NotificationReader;
 using Xunit;
 
 /// <summary>Opens the real window with made-up data and keeps pictures of it in the shots folder.</summary>
+[Collection("One voice at a time")]
 public class WindowTests
 {
     [Fact]
@@ -41,6 +43,7 @@ public class WindowTests
         using var reader = new Reader(settings, speaker);
         reader.Add(new Heard(DateTime.Today.AddHours(9), new Announcement("WhatsApp", "Family", "", "Ravi: dinner is ready") { IsChat = true }, null, false));
         reader.Add(new Heard(DateTime.Today.AddHours(10), new Announcement("Gmail", "Your code", "", "482910", Hidden: true), null, false));
+        reader.Add(new Heard(DateTime.Today.AddHours(10), new Announcement("Phone Link", "Your code is 482910", "", "Tap to copy", Hidden: true) { IsChat = true }, null, false));
         reader.Add(new Heard(DateTime.Today.AddHours(11), new Announcement("Telegram", "Sita", "", string.Join(" ", new string[40]).Replace(" ", "are you coming tomorrow ")) { IsChat = true }, "the laptop was locked", true));
         var window = new MainWindow(settings, speaker, reader) { ShowInTaskbar = false };
         window.FindApps = () => Task.FromResult(new Dictionary<string, bool> { ["WhatsApp"] = true, ["Telegram"] = true, ["Calculator"] = false, ["Spotify"] = false, ["Notepad"] = false });
@@ -53,6 +56,17 @@ public class WindowTests
             window.ShowPage("Recent");
             Save(window, dark ? "windows-recent-dark" : "windows-recent");
         }
+        Choose(window, "Choices for Telegram Sita", "Read Sita", "windows-recent-menu");
+        Assert.False(settings.ChatOn("Telegram", "Sita"));
+        Assert.Empty(reader.Missed); // the user does not want to hear Sita any more
+        Choose(window, "Choices for Telegram Sita", "Important, also in quiet times");
+        Assert.True(settings.IsImportant("Telegram", "Sita") && settings.ChatOn("Telegram", "Sita"));
+        Choose(window, "Choices for Gmail Your code", "Read Gmail");
+        Assert.False(settings.Apps.IsOn("Gmail"));
+        settings.Apps.Set("Gmail", true);
+        Choose(window, "Choices for Phone Link", "Read Phone Link");
+        Assert.Single(window.Choices!.Items); // the first line holds a code, so there is no choice for it that would keep it
+        settings.Apps.Set("Phone Link", true);
         window.UseTheme(false);
         window.Height = 1000;
         foreach (var page in new[] { "Apps and chats", "What you hear", "Quiet times", "Voice", "Phone and laptop", "Start and updates", "Pause" })
@@ -86,6 +100,20 @@ public class WindowTests
         window.Dispatcher.InvokeShutdown();
     }
 
+    /// <summary>Opens the menu of a message under Recent and clicks one line of it.</summary>
+    static void Choose(Window window, string button, string line, string? picture = null)
+    {
+        Click(window, button);
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        var menu = ((MainWindow)window).Choices!;
+        Assert.True(menu.IsOpen);
+        if (picture != null) Save(menu, picture);
+        var item = menu.Items.OfType<MenuItem>().Single(i => AutomationProperties.GetName(i) == line);
+        item.IsChecked = !item.IsChecked;
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+    }
+
     static void Click(Window window, string name) => Find<Button>(window, name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
     static T Find<T>(Window window, string name) where T : FrameworkElement
@@ -108,6 +136,11 @@ public class WindowTests
         window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         var root = (FrameworkElement)window.Content;
         Assert.True(root.ActualWidth > 300 && root.ActualHeight > 300);
+        Save(root, name);
+    }
+
+    static void Save(FrameworkElement root, string name)
+    {
         var picture = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         picture.Render(root);
         var folder = Directory.CreateDirectory(Environment.GetEnvironmentVariable("SHOTS") ?? Path.Combine(Path.GetTempPath(), "nr-shots"));

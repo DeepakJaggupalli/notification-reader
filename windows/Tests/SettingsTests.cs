@@ -54,6 +54,19 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void CodesThatOlderVersionsKeptAreDropped()
+    {
+        var s = Settings.Load(At("codes.json"));
+        s.Remember("Phone Link", "Your code is 482910"); s.Remember("Phone Link", "Ravi");
+        s.Remember("Gmail", "Password: sunrise"); s.Remember("WhatsApp", "Flat 482910 code");
+        s.Save();
+        var again = Settings.Load(At("codes.json"));
+        Assert.Equal("Ravi", Assert.Single(again.Seen["Phone Link"]));
+        Assert.Empty(again.Seen["Gmail"]);
+        Assert.Equal("Flat 482910 code", Assert.Single(again.Seen["WhatsApp"])); // the name of a chat
+    }
+
+    [Fact]
     public void FileOfAnOlderVersionKeepsWhatItDoesNotKnow()
     {
         var s = Settings.Load(At("f.json"));
@@ -98,5 +111,53 @@ public class SettingsTests : IDisposable
         foreach (var chat in new[] { "Project", "Families", "Old friends", "" })
             Assert.False(s.ChatOn("WhatsApp", chat) || s.IsChosen("WhatsApp", chat), chat);
         Assert.True(s.ChatOn("Telegram", "Old friends"));
+
+        // The names are part of the file for another laptop. Without them it would say that nothing is read.
+        var other = Settings.Load(At("o.json"));
+        other.Import(s.Export());
+        Assert.True(other.ChatOn("WhatsApp", "My family group") && !other.ChatOn("WhatsApp", "Old friends"));
+    }
+
+    [Fact]
+    public void NamesFromVersion1_2_30AreKept()
+    {
+        File.WriteAllText(At("p.json"), "{\"app\":\"notification-reader\",\"version\":1,\"settings\":{},\"chats\":{\"WhatsApp\":{\"default\":false}},\"laptop\":{\"typed\":{\"WhatsApp\":\"Family\"}}}");
+        Assert.True(Settings.Load(At("p.json")).ChatOn("WhatsApp", "Family"));
+    }
+
+    [Fact]
+    public void StarsAreReplacedLikeTheSwitches()
+    {
+        var s = Settings.Load(At("q.json"));
+        s.SetImportant("WhatsApp", "Office", true);
+        s.Import(LogicTests.Shared("settings-example.json"));
+        Assert.False(s.IsImportant("WhatsApp", "Office") || s.ChatOn("WhatsApp", "Office"));
+    }
+
+    [Fact]
+    public void ALongListMakesRoomForNewOnes()
+    {
+        var s = Settings.Load(At("r.json"));
+        s.SetImportant("Outlook", "sender 0", true);
+        s.ChatRule("Outlook").Set("sender 1", false);
+        for (var i = 0; i < 300; i++) Assert.True(s.Remember("Outlook", $"sender {i}"));
+        Assert.False(s.Remember("Outlook", "sender 2")); // known, and now the newest
+        Assert.True(s.Remember("Outlook", "New boss"));
+        Assert.Equal(300, s.Seen["Outlook"].Count);
+        foreach (var name in new[] { "New boss", "sender 0", "sender 1", "sender 2" }) Assert.Contains(name, s.Seen["Outlook"]);
+        Assert.DoesNotContain("sender 3", s.Seen["Outlook"]);
+    }
+
+    /// <summary>Another program, such as a backup, has the file open while the app starts.</summary>
+    [Fact]
+    public void WaitsForAFileThatIsInUse()
+    {
+        var s = Settings.Load(At("s.json"));
+        s.Apps.Default = false;
+        s.Save();
+        var other = new FileStream(At("s.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+        System.Threading.Tasks.Task.Delay(700).ContinueWith(_ => other.Dispose());
+        Assert.False(Settings.Load(At("s.json")).Apps.Default);
+        Assert.False(File.Exists(At("s.json.damaged")));
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -19,27 +20,38 @@ public sealed class Heard(DateTime time, Announcement what, string? why, bool mi
     public string? Why = why;
     /// <summary>The user does want to hear this one, but not at that moment.</summary>
     public bool Missed = missed;
+    /// <summary>The user knows how many were missed, and this one was counted.</summary>
+    public bool Told;
 }
 
-/// <summary>Looks at the Windows notification centre every two seconds, and at the pop-ups of Teams every second, and reads what is new.</summary>
+/// <summary>Looks at the Windows notification centre as soon as something changes there, and at the pop-ups of Teams every second, and reads what is new.</summary>
 public sealed class Reader : IDisposable
 {
     /// <param name="Title">The chat, the group or, in other apps, the first line.</param>
     /// <param name="Sender">Who wrote it in a group. Empty in a chat of two people.</param>
-    sealed record Note(uint Id, string App, string Title, string Sender, string Text, bool IsChat);
+    internal sealed record Note(uint Id, string App, string Title, string Sender, string Text, bool IsChat);
+
+    const string Me = "Notification Reader";
 
     readonly Settings settings;
     readonly Speaker speaker;
     readonly Repeats repeats = new(TimeSpan.FromMinutes(10));
-    /// <summary>Windows only reports changes to apps from its store, so this app has to look by itself.</summary>
-    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) }, teamsTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    /// <summary>
+    /// Windows only reports changes to apps from its store, so this app has to look by itself. In between it watches for a sign of a change:
+    /// WhatsApp keeps only the newest message of a chat, so the one before it can be gone a second later.
+    /// </summary>
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) }, signTimer = new() { Interval = TimeSpan.FromMilliseconds(100) },
+        teamsTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly TeamsPopups teams = new();
     /// <summary>Notifications already dealt with. Null until the first look.</summary>
     HashSet<uint>? known;
     /// <summary>The latest important message of each chat, to be read again if it is still there at that time.</summary>
     readonly Dictionary<(string App, string Chat), (uint Id, DateTime Due, Announcement What)> reminders = new();
     readonly List<Heard> recent = new();
-    DateTime caughtUp;
+    /// <summary>The reasons to be quiet that were there at the last look, or when the user asked for something.</summary>
+    List<string> quiet = new();
+    DateTime changed;
+    readonly Stopwatch sinceLook = Stopwatch.StartNew();
     bool busy, locked, wasPaused;
 
     /// <summary>Null while Windows lets the app see notifications, otherwise what is wrong.</summary>
@@ -48,7 +60,7 @@ public sealed class Reader : IDisposable
     /// <summary>What came in lately, the newest first. Only kept in memory.</summary>
     public IReadOnlyList<Heard> Recent => recent;
     /// <summary>What the user can still catch up on, the oldest first.</summary>
-    public List<Heard> Missed => recent.Where(h => h.Missed).Reverse().ToList();
+    public List<Heard> Missed => recent.Where(h => h.Missed && Unwanted(h.What) == null).Reverse().ToList();
     /// <summary>Reading goes on by itself at this time.</summary>
     public DateTime PausedUntil { get; private set; }
     public bool Paused => DateTime.Now < PausedUntil;
@@ -61,45 +73,50 @@ public sealed class Reader : IDisposable
         this.settings = settings;
         this.speaker = speaker;
         SystemEvents.SessionSwitch += OnSession;
+        // After an update, Windows signs in by itself and locks the screen again before this app starts.
+        locked = Device.Locked();
+        if (locked) Log.Write("LOCKED");
         timer.Tick += async (_, _) => await Look();
+        // Some apps change a notification many times a second, for example to show how far a download is.
+        signTimer.Tick += async (_, _) => { if (!busy && sinceLook.ElapsedMilliseconds >= 300 && Device.NotificationsChanged() != changed) await Look(); };
         teamsTimer.Tick += async (_, _) => await LookAtTeams();
     }
 
-    public void Start() { timer.Start(); teamsTimer.Start(); _ = Look(); }
+    public void Start() { timer.Start(); signTimer.Start(); teamsTimer.Start(); _ = Look(); }
 
     void OnSession(object sender, SessionSwitchEventArgs e)
     {
         Log.Write("SESSION " + e.Reason);
-        if (e.Reason == SessionSwitchReason.SessionLock)
-        {
-            locked = true;
-            if (settings.QuietLocked) speaker.Stop();
-        }
+        if (e.Reason == SessionSwitchReason.SessionLock) locked = true;
         else if (e.Reason == SessionSwitchReason.SessionUnlock) locked = false;
+        Quieten();
     }
 
     async Task Look()
     {
         if (busy) return;
         busy = true;
+        sinceLook.Restart();
+        changed = Device.NotificationsChanged();
         try
         {
+            Quieten();
             var all = await Drawer();
-            if (all == null) return;
             // Whatever is there at the start is not new.
-            var fresh = known == null ? new() : all.Where(n => !known.Contains(n.Id)).OrderBy(n => n.CreationTime).ToList();
-            if (known == null)
+            var fresh = all == null || known == null ? new() : all.Where(n => !known.Contains(n.Id)).OrderBy(n => n.CreationTime).ToList();
+            if (all != null && known == null)
             {
                 Log.Write($"READY {all.Count} already there");
                 var remembered = false;
                 foreach (var n in all) if (Parse(n) is { } note) remembered |= Remember(note);
                 if (remembered) { settings.Save(); Changed?.Invoke(); }
             }
-            known = new(all.Select(n => n.Id));
+            if (all != null) known = new(all.Select(n => n.Id));
+            var notes = fresh.Select(Parse).OfType<Note>().ToList();
             if (wasPaused != Paused) { wasPaused = Paused; Changed?.Invoke(); }
-            Remind();
+            Remind(notes);
             CatchUp();
-            foreach (var n in fresh) if (Parse(n) is { } note) Arrived(note);
+            foreach (var note in notes) Arrived(note);
         }
         catch (Exception e) { SetProblem("Windows did not hand over the notifications. Trying again."); Log.Write("ERROR " + e.Message); }
         finally { busy = false; }
@@ -108,6 +125,9 @@ public sealed class Reader : IDisposable
     async Task LookAtTeams()
     {
         if (!settings.Apps.IsOn(TeamsPopups.App)) return;
+        // Teams leaves nothing in the notification centre, so its messages count as seen when the user opens it.
+        if (reminders.Count > 0 && TeamsPopups.InFront())
+            foreach (var key in reminders.Keys.Where(k => k.App == TeamsPopups.App).ToList()) reminders.Remove(key);
         try { foreach (var (title, text, isGroup) in await teams.Look()) Arrived(Message(0, TeamsPopups.App, title, text, isGroup)); }
         catch (Exception e) { Log.Write("ERROR " + e.Message); }
     }
@@ -144,13 +164,12 @@ public sealed class Reader : IDisposable
             if (remembered) settings.Save();
             return;
         }
+        var what = Announce(note);
         var appOn = settings.Apps.IsOn(note.App);
-        var unwanted = !appOn ? "this app is switched off"
-            : settings.LeaveChats && note.IsChat ? "chat apps are left to your phone"
-            : Unwanted(note);
-        var important = settings.IsImportant(note.App, note.Title) || HasMyWord(note);
+        var unwanted = appOn && settings.LeaveChats && note.IsChat ? "chat apps are left to your phone" : Unwanted(what);
+        var important = settings.IsImportant(note.App, note.Title) || HasMyWord(what);
         var why = unwanted ?? NotNow(important);
-        var what = Announce(note) with { Important = important };
+        what = what with { Important = important };
         if (appOn) Add(new Heard(DateTime.Now, what, why, why != null && unwanted == null));
         Last = $"{note.App}, {DateTime.Now:t}: " + (why == null ? "read aloud" : "not read, because " + why);
         if (why == null) speaker.Say(what, settings); else Log.Write($"SKIP {note.App}: {why}");
@@ -162,7 +181,10 @@ public sealed class Reader : IDisposable
     internal void Add(Heard h)
     {
         recent.Insert(0, h);
-        if (recent.Count > 50) recent.RemoveAt(50);
+        if (recent.Count <= 50) return;
+        // Busy groups that are switched off must not push out what the user wants to hear.
+        var unwanted = recent.FindLastIndex(x => x.Why != null && !x.Missed);
+        recent.RemoveAt(unwanted >= 0 ? unwanted : 50);
     }
 
     // ---- what the user asks for
@@ -173,45 +195,77 @@ public sealed class Reader : IDisposable
         IReadOnlyList<UserNotification>? all;
         try { all = await Drawer(); }
         catch (Exception e) { Log.Write("ERROR " + e.Message); return null; }
-        speaker.Stop();
         if (all == null) return null;
-        var said = new HashSet<Announcement>();
+        var asked = new List<Announcement>();
         foreach (var n in all.OrderBy(n => n.CreationTime))
-        {
-            if (Parse(n) is not { } note || !settings.Apps.IsOn(note.App) || Unwanted(note) != null) continue;
-            var what = Announce(note);
-            if (said.Add(what) || note.IsChat) Again(what);
-        }
+            if (Parse(n) is { } note && Announce(note) is var what && Unwanted(what) == null && (note.IsChat || !asked.Contains(what))) asked.Add(what);
         known?.UnionWith(all.Select(n => n.Id));
-        Log.Write($"DRAWER {said.Count}");
-        Changed?.Invoke();
-        return said.Count;
+        Log.Write($"DRAWER {asked.Count}");
+        ReadNow(asked);
+        return asked.Count;
     }
 
-    public void ReadMissed()
+    public void ReadMissed() => ReadNow(Missed.Select(h => h.What).ToList());
+    /// <summary>One message in full, also when only names are read.</summary>
+    public void ReadAgain(Announcement what) => ReadNow(new[] { what with { NameOnly = false } });
+    public void ReadLast() { if (speaker.Last is { } last) ReadNow(new[] { last }); }
+
+    /// <summary>Reads what the user asks for, also when it should be quiet now, and then goes on with what was waiting.</summary>
+    void ReadNow(IReadOnlyCollection<Announcement> asked)
     {
-        speaker.Stop();
-        foreach (var h in Missed) Again(h.What);
+        if (asked.Count == 0) return;
+        Quieten();
+        // Nothing is said twice. "4 messages" is left out when all four are read now, but what was missed before was not one of them.
+        var (left, missed) = (speaker.Stop(), Missed);
+        var others = asked.Where(a => !missed.Any(h => Same(h.What, a))).ToList();
+        var waiting = left.Where(w => w.App != Me && !asked.Any(a => Same(a, w)) && others.Count(a => Covers(w, a)) < w.Count).ToList();
+        if (!asked.Any(a => a.App == Me)) CountAgain(left);
+        foreach (var a in asked)
+        {
+            NotMissed(a);
+            speaker.Say(a with { Asked = true }, settings);
+        }
+        foreach (var a in waiting) speaker.Say(a, settings);
+        quiet = Always().ToList();
         Changed?.Invoke();
     }
 
-    public void ReadAgain(Announcement what)
-    {
-        speaker.Stop();
-        Again(what);
-        Changed?.Invoke();
-    }
+    static bool Same(Announcement a, Announcement b) => (a.App, a.Chat, a.Sender, a.Text) == (b.App, b.Chat, b.Sender, b.Text);
+    /// <summary>"4 messages" stands for four of that chat.</summary>
+    static bool Covers(Announcement a, Announcement b) => a.Count > 1 ? (a.App, a.Chat, false) == (b.App, b.Chat, b.Important) : Same(a, b);
 
-    void Again(Announcement what)
+    /// <summary>Nobody has heard how many were missed, so it is told again later.</summary>
+    void CountAgain(List<Announcement> left)
     {
-        NotMissed(what);
-        speaker.Say(what with { Asked = true }, settings);
+        if (left.Any(a => a.App == Me)) foreach (var h in recent) h.Told = false;
     }
 
     void NotMissed(Announcement what)
     {
-        foreach (var h in recent.Where(h => h.Missed && (h.What.App, h.What.Chat, h.What.Text) == (what.App, what.Chat, what.Text)))
-            (h.Missed, h.Why) = (false, null);
+        foreach (var h in recent.Where(h => Same(h.What, what))) (h.Missed, h.Why) = (false, null);
+    }
+
+    /// <summary>Stops the voice, or only what matches. What it did not say to the end was not read after all.</summary>
+    public void Stop(string why = "you stopped it", bool missed = false, Predicate<Announcement>? which = null)
+    {
+        var left = speaker.Stop(which);
+        foreach (var a in left.AsEnumerable().Reverse()) // the newest first, like the list
+        {
+            // The message of a reminder came before, so only the reminder is said again later.
+            if (a.Reminder is not { } id) foreach (var h in recent.Where(h => h.Why == null && Covers(a, h.What)).Take(a.Count).ToList()) (h.Why, h.Missed) = (why, missed);
+            else if (missed && !reminders.ContainsKey((a.App, a.Chat))) reminders[(a.App, a.Chat)] = (id, DateTime.Now, a);
+        }
+        if (missed) CountAgain(left);
+        if (left.Count > 0) Changed?.Invoke();
+    }
+
+    /// <summary>A quiet time is also for what was waiting when it began. What the user asks for while it is quiet goes on.</summary>
+    public void Quieten()
+    {
+        var now = speaker.Busy ? Always().ToList() : new();
+        if (now.Except(quiet).FirstOrDefault() is { } began) Stop(began, missed: true);
+        quiet = now;
+        if (now.Count == 0 && speaker.Busy && Often().FirstOrDefault() is { } why) Stop(why, missed: true, a => !a.Important && !a.Asked);
     }
 
     public void Forget()
@@ -223,23 +277,33 @@ public sealed class Reader : IDisposable
     public void Pause(DateTime until)
     {
         PausedUntil = until;
-        if (Paused) speaker.Stop();
+        Quieten();
         Changed?.Invoke();
     }
 
     // ---- reading later
 
     /// <summary>Reads important messages once more that are still in the notification centre after a while.</summary>
-    void Remind()
+    /// <param name="fresh">What has just come in.</param>
+    internal void Remind(List<Note> fresh)
     {
-        foreach (var (key, r) in reminders.Where(r => r.Value.Due <= DateTime.Now).Select(r => (r.Key, r.Value)).ToList())
+        if (!settings.Remind) reminders.Clear();
+        foreach (var (chat, r) in reminders.Select(r => (r.Key, r.Value)).ToList())
         {
-            var there = known!.Contains(r.Id);
-            if (there && NotNow(important: true) != null) continue; // later, when it may speak again
-            reminders.Remove(key);
-            if (!there) continue;
-            NotMissed(r.What);
-            speaker.Say(r.What with { App = "Reminder, " + r.What.App }, settings);
+            // Teams has nothing in the notification centre, so its messages have the number 0.
+            if (r.Id != 0 && known?.Contains(r.Id) != true)
+            {
+                // Gone, so the user has read it, unless WhatsApp has just put a newer message of this chat in its place.
+                if (fresh.LastOrDefault(n => (n.App, n.Title) == chat) is { } newer) reminders[chat] = (newer.Id, r.Due, r.What);
+                else reminders.Remove(chat);
+            }
+            else if (Unwanted(r.What) != null) reminders.Remove(chat);
+            else if (r.Due <= DateTime.Now && NotNow(important: true) == null) // or later, when it may speak again
+            {
+                reminders.Remove(chat);
+                NotMissed(r.What);
+                speaker.Say(r.What with { Reminder = r.Id }, settings);
+            }
         }
     }
 
@@ -247,12 +311,17 @@ public sealed class Reader : IDisposable
     void CatchUp()
     {
         if (!settings.CatchUp) return;
-        var missed = Missed.Where(h => h.Time > caughtUp).ToList();
+        var missed = Missed.Where(h => !h.Told).ToList();
         if (missed.Count == 0 || NotNow() != null) return;
-        caughtUp = DateTime.Now;
         Log.Write($"CATCH UP {missed.Count}");
-        if (missed.Count <= 5) foreach (var h in missed) Again(h.What);
-        else speaker.Say(new Announcement("Notification Reader", "", "", Logic.Missed(missed.Select(h => h.What.App).ToList())) { Asked = true }, settings);
+        if (missed.Count > 5) speaker.Say(new Announcement(Me, "", "", Logic.Missed(missed.Select(h => h.What.App).ToList())), settings);
+        foreach (var h in missed)
+        {
+            h.Told = missed.Count > 5;
+            if (h.Told) continue;
+            NotMissed(h.What);
+            speaker.Say(h.What, settings);
+        }
         Changed?.Invoke();
     }
 
@@ -260,10 +329,16 @@ public sealed class Reader : IDisposable
 
     Announcement Announce(Note note) => new(
         note.App, note.Title, note.Sender, note.Text, settings.NameOnly,
-        settings.Otp && Logic.HidesCode(note.Title, note.Text, note.IsChat)) { IsChat = note.IsChat };
+        settings.Otp && Logic.HidesCode(note.Title, note.Text, HasChatName(note.App, note.IsChat))) { IsChat = note.IsChat };
 
     bool Remember(Note note) =>
-        settings.Remember(note.App, Logic.HidesCode(note.Title, "", note.IsChat) || !settings.Apps.IsOn(note.App) ? "" : note.Title);
+        settings.Remember(note.App, HasName(note.App, note.Title, note.Text, note.IsChat) && settings.Apps.IsOn(note.App) ? note.Title : "");
+
+    /// <summary>The title is only a name. Phone Link passes on notifications of every kind, so there it can be part of the message.</summary>
+    internal static bool HasChatName(string app, bool isChat) => isChat && app != "Phone Link";
+
+    /// <summary>False when the title holds a code. That must not be shown or kept.</summary>
+    internal static bool HasName(string app, string title, string text, bool isChat) => title.Length > 0 && (HasChatName(app, isChat) || !Logic.CodeInTitle(title, text));
 
     static Note? Parse(UserNotification n)
     {
@@ -277,13 +352,16 @@ public sealed class Reader : IDisposable
         // Windows cannot name some older desktop programs.
         try { app = n.AppInfo.DisplayInfo.DisplayName ?? ""; id = n.AppInfo.AppUserModelId ?? ""; }
         catch (Exception e) when (e is COMException or NullReferenceException or ArgumentException) { }
-        if (id.Contains("NotificationReader") || app == "Notification Reader") return null;
+        if (id.Contains("NotificationReader") || app == Me) return null;
 
         var texts = n.Notification.Visual.Bindings
             .Select(b => b.GetTextElements().Select(t => (t.Text ?? "").Trim()).Where(t => t.Length > 0).ToList())
             .FirstOrDefault(t => t.Count > 0);
         if (texts == null) return null;
-        (app, texts) = Logic.Origin(app.Trim(), texts);
+        app = app.Trim();
+        // In a group, Telegram writes the group, the sender and the message.
+        if (texts.Count == 3 && app.StartsWith("Telegram", StringComparison.OrdinalIgnoreCase))
+            return new Note(n.Id, app, Logic.ChatName(Logic.Plain(texts[0])), Logic.Plain(texts[1]), Logic.Plain(texts[2]), IsChat: true);
         var title = texts.Count > 1 ? texts[0] : "";
         var text = string.Join(". ", texts.Skip(texts.Count > 1 ? 1 : 0));
         return Logic.IsChatApp(app) ? Message(n.Id, app, title, text)
@@ -292,38 +370,48 @@ public sealed class Reader : IDisposable
 
     static Note Message(uint id, string app, string title, string text, bool isGroup = false)
     {
-        var (sender, message) = Logic.FromGroup(text, isGroup);
-        return new Note(id, app, Logic.ChatName(Logic.Plain(title)), sender, message, IsChat: true);
+        var chat = Logic.ChatName(Logic.Plain(title));
+        var (sender, message) = Logic.FromGroup(text, isGroup || chat.Length > 0 && Logic.Plain(text).StartsWith(chat + ":", StringComparison.Ordinal));
+        // WhatsApp also writes the name before the message when the person is not in the contacts. That is not a group.
+        return new Note(id, app, chat, sender == chat ? "" : sender, message, IsChat: true);
     }
 
     // ---- why something is not read, in words for the window
 
-    static string About(Note note) => note.IsChat ? $"{note.Sender} {note.Text}" : $"{note.Title} {note.Text}";
-    bool HasMyWord(Note note) => Logic.HasWord(About(note), Logic.Words(settings.Words));
+    static string About(Announcement a) => $"{(a.IsChat ? a.Sender : a.Chat)} {a.Text}";
+    bool HasMyWord(Announcement a) => Logic.HasWord(About(a), Logic.Words(settings.Words));
 
     /// <summary>The user does not want to hear this one, now or later.</summary>
-    string? Unwanted(Note note) =>
-        HasMyWord(note) ? null
-        : !settings.ChatOn(note.App, note.Title) && !settings.IsTyped(note.App, note.Sender) ? "this chat is switched off"
-        : settings.SkipGroups && note.Sender.Length > 0 && !settings.IsChosen(note.App, note.Title) ? "group chats are skipped"
-        : Logic.HasWord(About(note), Logic.Words(settings.Skip)) ? "it has a word you skip"
+    string? Unwanted(Announcement a) =>
+        !settings.Apps.IsOn(a.App) ? "this app is switched off"
+        : HasMyWord(a) ? null
+        : !settings.ChatOn(a.App, a.Chat) && !settings.IsTyped(a.App, a.Sender) ? "this chat is switched off"
+        : settings.SkipGroups && a.Sender.Length > 0 && !settings.IsChosen(a.App, a.Chat) ? "group chats are skipped"
+        : Logic.HasWord(About(a), Logic.Words(settings.Skip)) ? "it has a word you skip"
         : null;
 
-    /// <summary>This is not the moment to speak. Important messages do not wait for the last three.</summary>
-    string? NotNow(bool important = false)
+    /// <summary>This is not the moment to speak.</summary>
+    string? NotNow(bool important = false) => Always().FirstOrDefault() ?? (important ? null : Often().FirstOrDefault());
+
+    /// <summary>Reasons to be quiet now that count for every message.</summary>
+    IEnumerable<string> Always()
     {
-        if (!settings.Enabled) return "reading is switched off";
-        if (Paused) return "you paused it";
-        if (settings.QuietLocked && locked) return "the laptop was locked";
-        if (settings.QuietMic && Device.MicrophoneInUse()) return "the microphone was in use";
-        if (settings.Headphones && !Device.HasHeadphones()) return "no headphones were connected";
-        if (important) return null;
-        if (settings.QuietDnd && Device.DoNotDisturb()) return "Do not disturb was on";
-        if (settings.QuietUsing && Device.InUse()) return "you were using the laptop";
-        var now = DateTime.Now.TimeOfDay;
-        if (settings.Quiet && Logic.InQuietHours((int)now.TotalMinutes, settings.QuietStart, settings.QuietEnd)) return "it was quiet hours";
-        return null;
+        if (!settings.Enabled) yield return "reading is switched off";
+        if (Paused) yield return "you paused it";
+        if (settings.QuietLocked && locked) yield return "the laptop was locked";
+        if (settings.QuietMic && Device.MicrophoneInUse()) yield return "the microphone was in use";
+        if (settings.Headphones && !Device.HasHeadphones()) yield return "no headphones were connected";
+        if (Device.Muted()) yield return "the sound was off";
     }
 
-    public void Dispose() { timer.Stop(); teamsTimer.Stop(); SystemEvents.SessionSwitch -= OnSession; }
+    /// <summary>Reasons to be quiet now that do not count for important messages.</summary>
+    IEnumerable<string> Often()
+    {
+        if (settings.QuietDnd && Device.DoNotDisturb()) yield return "Do not disturb was on";
+        if (settings.QuietUsing && Device.InUse()) yield return "you were using the laptop";
+        var now = DateTime.Now.TimeOfDay;
+        if (settings.Quiet && Logic.InQuietHours((int)now.TotalMinutes, settings.QuietStart, settings.QuietEnd)) yield return "it was quiet hours";
+    }
+
+    public void Dispose() { timer.Stop(); signTimer.Stop(); teamsTimer.Stop(); SystemEvents.SessionSwitch -= OnSession; }
 }

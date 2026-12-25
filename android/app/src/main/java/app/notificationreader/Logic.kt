@@ -72,19 +72,53 @@ class Shake {
 
 /** Plain rules with no Android code. shared/cases.json lists what they must do. */
 object Logic {
-    private const val EMOJI = "[\\x{1F000}-\\x{1FBFF}\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}]"
+    private const val EMOJIS = "\\x{1F000}-\\x{1FBFF}\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}"
+
+    // ---- codes and passwords
+
+    private const val SECRET = "(?:otps?|codes?|passcodes?|passwords?|pwd|[mtu]?-?pins?)"
+    /** A code of letters with digits (K3P-9XQ) or of capital letters (ABC-XYZ). */
+    private const val MIXED = """(?:(?=[^\s0-9]*[0-9])(?=\S*[A-Za-z])[^\s.]{4,}|(?-i:[A-Z]{3,5}-[A-Z]{3,5})(?![A-Za-z0-9]))"""
+    private const val PAIRS = "[0-9]{2}(?:[ -][0-9]{2}){2,3}(?![0-9])"
+    private const val NO_YEAR = "(?<![0-9])(?!(?:19|20)[0-9]{2}(?![0-9]))[0-9]{4,8}(?![0-9])"
+
+    /** With one of these words, any number of 4 to 8 digits is taken for a code. */
     private val codeWord = Regex(
-        "(?<![A-Za-z])(otps?|codes?|passcodes?|passwords?|pins?|cvv)(?![A-Za-z])" +
-            "|ओटीपी|कोड|ఓటీపీ|ఓటిపి|కోడ్|ஓடிபி|ಒಟಿಪಿ|ಕೋಡ್|ഒടിപി|ওটিপি|ઓટીપી|ਓਟੀਪੀ",
+        "(?<![A-Za-z])($SECRET|cvv|c[oó]digos?|(?:login|access|security|sign-?in) tokens?)(?![A-Za-z])" +
+            "|ओटीपी|कोड|पासवर्ड|पिन|ఓటీపీ|ఓటిపి|కోడ్|ஓடிபி|ಒಟಿಪಿ|ಕೋಡ್|ഒടിപി|ওটিপি|ઓટીપી|ਓਟੀਪੀ",
         RegexOption.IGNORE_CASE
     )
-    private val digits = Regex("(?<![0-9])([0-9]{4,8}|[0-9]{3}[- ][0-9]{3,4}|[0-9](?: [0-9]){3,7})(?![0-9])")
-    private val bareCode = Regex("\\s*[0-9]{3}[- ]?[0-9]{3}\\s*")
+    private val digits = Regex("(?<![0-9])([0-9]{4,8}|[0-9]{3}[- ][0-9]{3,4}|[0-9](?:[ -][0-9]){3,7})(?![0-9])")
+    /** Nothing but six digits, or "its 482910". An amount such as 150000/- is not a code. */
+    private val bareCode = Regex(
+        """[^\p{L}\p{N}₹$€£]*(?:(?:it'?s|here(?: it is)?)[^\p{L}\p{N}₹$€£]+)?[0-9]{3}[- ]?[0-9]{3}[^\p{L}\p{N}₹$€£/]*""", RegexOption.IGNORE_CASE
+    )
+    private val telling = listOf(
+        // the password is Tata@2024, code: K3P-9XQ, the code for the gate is A482
+        """(?<![A-Za-z])$SECRET(?:\s+(?:for|to)\s[^.:\n]{1,40}?)?(?:\s+(?:is|are)\b[\s:]*|\s*[:=]\s*)[('\[]?(?!https?:|www\.)(?:$MIXED|$PAIRS|[0-9]{4,12}(?![0-9]))""",
+        // K3P-9XQ is your Slack code
+        """(?<!\S)$MIXED\s+is\s+(?:your|my|the)\s[^.\n]{0,40}?$SECRET(?![A-Za-z])""",
+        // the code WDJB-MJHT, login code (K3P-9XQ), otp 48 29 10
+        """(?<![A-Za-z])(?:otp|codes?|passcode)[\s:.]{1,3}[('\[]?(?:$PAIRS|(?-i:[A-Z0-9]{3,5}-[A-Z0-9]{3,5})(?![A-Za-z0-9]))""",
+        // password: sunrise, the password is: sunrise
+        """(?<![A-Za-z])(?:passcode|password|pwd)(?:\s+is)?\s*[:=]\s*(?!https?:|www\.)\S{4,}\s*(?:$|[.,;])""",
+        // cvv 482
+        """(?<![A-Za-z])cvv[^0-9]{0,12}[0-9]{3,4}(?![0-9])""",
+        // enter 482910
+        """(?<![A-Za-z])(?:use|enter|type)\s+[0-9]{6}(?![0-9])\s*(?:$|[.,!])""",
+        // verification: 482910. Spaces belong to one part only, or a long row of them would take minutes.
+        """(?<![A-Za-z])verification(?:\s*(?:number|id|no\.?))?(?:\s*[:=])?\s*$NO_YEAR""",
+        // 482910 to verify your login
+        """$NO_YEAR\s+to\s+(?:verify|log\s?in|sign\s?in|authenticate|confirm\s+(?:your|the)\s+(?:e-?mail|log\s?in|sign|identity|account))(?![A-Za-z])""",
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+    private val mixedCode = Regex("""(?<!\S)$MIXED""", RegexOption.IGNORE_CASE)
+
     private val url = Regex("(https?://|www\\.)\\S+", RegexOption.IGNORE_CASE)
-    private val counter = Regex("\\s*\\([0-9]+ [^)]*\\)\\s*$")
+    private val counter = Regex("""\s*\([0-9]+ (?:(?:new |unread )?messages?|[^\x00-\x7F][^)]*)\)\s*$""", RegexOption.IGNORE_CASE)
     private val marks = Regex("(?<![\\p{L}\\p{N}_*~])[*_~]+(?=\\S)|(?<=\\S)[*_~]+(?![\\p{L}\\p{N}_*~])")
-    private val sameEmoji = Regex("($EMOJI\\x{FE0F}?)\\1+")
-    private val emojiRun = Regex("$EMOJI(?:$EMOJI|\\x{FE0F}|\\x{200D})*")
+    private val sameEmoji = Regex("([$EMOJIS]\\x{FE0F}?)\\1+")
+    private val emojiRun = Regex("[$EMOJIS][$EMOJIS\\x{FE0F}\\x{200D}]*")
+    private val otherScript = Regex("[\\x{600}-\\x{6FF}\\x{900}-\\x{D7F}]+(?:[\\s\\x{200C}\\x{200D}]+[\\x{600}-\\x{6FF}\\x{900}-\\x{D7F}]+)*+")
     private val space = Regex("\\s+")
     private val sentenceEnd = Regex("[.!?।](?= )")
     private val aboutCall = Regex("\\b(incoming|calling)\\b|\\bcall\\W*$", RegexOption.IGNORE_CASE)
@@ -131,13 +165,20 @@ object Logic {
         wyd = what are you doing
     """.trimIndent()
 
-    private fun hasCode(text: String) =
-        bareCode.matches(text) || (codeWord.containsMatchIn(text) && digits.containsMatchIn(text))
+    private fun tells(text: String) = telling.any { it.containsMatchIn(text) }
+    private fun hasCode(text: String) = bareCode.matches(text) || codeWord.containsMatchIn(text) && digits.containsMatchIn(text) || tells(text)
+    /** "4829", but not "Flat 4829" or a phone number. */
+    private fun isShortNumber(title: String) = digits.containsMatchIn(title) && title.none(Char::isLetter) && title.count(Char::isDigit) <= 8
 
-    /** True when the notification carries an OTP or similar code. A chat's name is not part of the message. */
+    /** True when the notification carries a code or a password. A chat's name is not part of the message. */
     fun hidesCode(title: String, text: String, isChat: Boolean): Boolean =
-        hasCode(text) || !isChat &&
-            (hasCode(title) || codeWord.containsMatchIn(title) && digits.containsMatchIn(text))
+        hasCode(text) || !isChat && (hasCode(title) || tells("$title $text") ||
+            codeWord.containsMatchIn(title) && digits.containsMatchIn(text) || codeWord.containsMatchIn(text) && isShortNumber(title))
+
+    private fun holdsCode(name: String) = hasCode(name) || digits.containsMatchIn(name) || mixedCode.containsMatchIn(name)
+
+    /** True when the title itself holds the code, so it must not be shown or kept either. */
+    fun codeInTitle(title: String, text: String): Boolean = holdsCode(title) && hidesCode(title, text, false)
 
     /** Minutes since midnight. The range may cross midnight. */
     fun inQuietHours(now: Int, start: Int, end: Int): Boolean = when {
@@ -177,6 +218,9 @@ object Logic {
         val plain = text.replace(url, "link").replace(marks, "")
         val t = (if (emojis) plain.replace(sameEmoji, "$1") else plain.replace(emojiRun, " ")).replace(space, " ").trim()
         if (t.isEmpty()) return if (emojis) text.trim() else "an emoji"
+        // A voice says nothing at all for "?".
+        if (t.none(Char::isLetterOrDigit) && !emojiRun.containsMatchIn(t))
+            return if ('?' in t) "question mark" else if ('!' in t) "exclamation mark" else "only signs"
         val limit = if (short) SHORT else LIMIT
         if (t.length <= limit) return t
         val end = if (short) sentenceEnd.findAll(t.take(limit + 1)).lastOrNull()?.range?.first ?: 0 else 0
@@ -198,8 +242,13 @@ object Logic {
         a: Announcement, before: Announcement? = null, style: SpeechStyle = SpeechStyle(), canSpeak: (String) -> Boolean
     ): String {
         fun readable(s: String) = language(s)?.let(canSpeak) ?: true
-        fun usable(s: String) = readable(s) && !(a.hidden && digits.containsMatchIn(s))
-        fun name(s: String) = cleanName(s).let { style.say[it.lowercase()] ?: it }
+        fun usable(s: String) = readable(s) && !(a.hidden && holdsCode(s))
+        fun name(s: String): String {
+            var name = cleanName(s)
+            if (!readable(name)) name = name.replace(otherScript, " ").takeIf { it.any(Char::isLetterOrDigit) }?.let(::cleanName).orEmpty()
+            return style.say[name.lowercase()] ?: name
+        }
+        fun clean(s: String) = cleanText(if (a.isChat) replaceWords(s, style.say) else s, style.short && !a.asked, style.emojis)
         if (a.isCall) return calling(name(a.sender).takeIf(::readable).orEmpty(), a.app)
         val app = name(a.app).ifBlank { "Notification" }
         val chat = name(a.chat).takeIf { usable(it) && !it.equals(app, ignoreCase = true) }.orEmpty()
@@ -219,18 +268,22 @@ object Logic {
         return when {
             a.hidden -> "${lead}a code, not read aloud"
             a.nameOnly || a.text.isBlank() -> from
-            !readable(a.text) -> "${lead}message in ${languageName(language(a.text))}"
-            else -> lead + cleanText(
-                if (a.isChat) replaceWords(a.text, style.say) else a.text, style.short && !a.asked, style.emojis
-            )
+            readable(a.text) -> lead + clean(a.text)
+            else -> {
+                // One word that no voice can say must not hide the others.
+                val other = languageName(language(a.text))
+                val others = a.text.replace(otherScript, " ")
+                lead + if (others.any(Char::isLetter)) "${clean(others).trimEnd('.', ',', ' ')}, and some $other" else "message in $other"
+            }
         }
     }
 
     /** Takes the next one to speak. With short, many waiting messages of one chat become one sentence. */
     fun next(queue: MutableList<Announcement>, short: Boolean): Announcement {
         val a = queue.removeAt(0)
-        if (!short || !a.isChat || a.asked) return a
-        val more = queue.filter { it.isChat && !it.asked && it.app == a.app && it.chat == a.chat }
+        fun same(b: Announcement) = b.isChat && !b.asked && !b.important && b.app == a.app && b.chat == a.chat
+        if (!short || !same(a)) return a
+        val more = queue.filter(::same)
         if (more.size < 3) return a
         queue.removeAll(more)
         return a.copy(sender = "", text = "${more.size + 1} messages", nameOnly = false, hidden = false)
