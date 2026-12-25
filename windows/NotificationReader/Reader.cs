@@ -72,6 +72,7 @@ public sealed class Reader : IDisposable
     {
         var listener = UserNotificationListener.Current;
         var access = listener.GetAccessStatus();
+        if (known == null) Log.Write("ACCESS " + access);
         if (access == UserNotificationListenerAccessStatus.Unspecified) access = await listener.RequestAccessAsync();
         if (access != UserNotificationListenerAccessStatus.Allowed)
         {
@@ -87,6 +88,7 @@ public sealed class Reader : IDisposable
     {
         if (p == Problem) return;
         Problem = p;
+        if (p != null) Log.Write("PROBLEM " + p);
         Changed?.Invoke();
     }
 

@@ -8,8 +8,9 @@ Copy-Item $Exe $Work -Force
 $log = Join-Path $Work 'log.txt'
 Remove-Item $log -ErrorAction SilentlyContinue
 
-# A choice a user could have made: the Office chat is switched off.
-$settings = '{"app":"notification-reader","version":1,"settings":{},"chats":{"Windows PowerShell":{"default":true,"on":[],"off":["Office"]}},"laptop":{"quietMic":false,"quietLocked":false}}'
+# Choices a user could have made: only one app is read, and its Office chat is switched off.
+# This also keeps real messages out of the log when the test runs on someone's own laptop.
+$settings = '{"app":"notification-reader","version":1,"settings":{},"apps":{"default":false,"on":["Windows PowerShell"],"off":[]},"chats":{"Windows PowerShell":{"default":true,"on":[],"off":["Office"]}},"laptop":{"quietMic":false,"quietLocked":false}}'
 [IO.File]::WriteAllText((Join-Path $Work 'NotificationReader.settings.json'), $settings)
 
 function Read-Log { if (Test-Path $log) { [IO.File]::ReadAllText($log) } else { '' } }
@@ -34,6 +35,14 @@ function Send-Toast($title, $text) {
   $notifier.Show($t)
 }
 
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$ui = [System.Windows.Automation.AutomationElement]
+function Find-Control($name) {
+  $c = $window.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, $name))
+  if (-not $c) { throw "not in the window: $name" }
+  $c
+}
+
 $app = Start-Process (Join-Path $Work 'NotificationReader.exe') -ArgumentList '--tray', '--silent', '--log', "`"$log`"" -PassThru
 try {
   Assert-Seen 'READY'
@@ -55,6 +64,19 @@ try {
   $second = Start-Process (Join-Path $Work 'NotificationReader.exe') -PassThru
   if (-not $second.WaitForExit(10000)) { $second.Kill(); throw 'a second copy kept running' }
   'ok: only one copy runs'
+
+  # The second start opens the window of the first. Use its real buttons.
+  $window = $null
+  foreach ($i in 1..50) { $window = $ui::RootElement.FindFirst('Children', (New-Object System.Windows.Automation.AndCondition (New-Object System.Windows.Automation.PropertyCondition $ui::ProcessIdProperty, $app.Id), (New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, 'Notification Reader'))); if ($window) { break }; Start-Sleep -Milliseconds 200 }
+  if (-not $window) { throw 'the window did not open' }
+  (Find-Control 'Read my notifications now').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Assert-Seen 'DRAWER'
+  (Find-Control 'Read notifications aloud').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  Send-Toast 'Family' 'Ravi: this one stays quiet'
+  Assert-Seen 'SKIP reading is switched off'
+  Assert-Never 'this one stays quiet'
+  if (-not [IO.File]::ReadAllText((Join-Path $Work 'NotificationReader.settings.json')).Contains('"enabled":false')) { throw 'the choice was not saved' }
+  'ok: the choice was saved'
 
   $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 10; $app.Refresh()
   'processor use while waiting: {0:0.0}% of one core, memory {1:0} MB' -f (($app.TotalProcessorTime.TotalSeconds - $cpu) * 10), ($app.PrivateMemorySize64 / 1MB)

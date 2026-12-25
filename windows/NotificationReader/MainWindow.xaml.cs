@@ -88,7 +88,7 @@ public partial class MainWindow : Window
                 var count = await reader.ReadDrawer();
                 if (count == 0) { last.Text = "Nothing to read right now."; last.Visibility = Visibility.Visible; }
             }),
-            Button("Stop talking", false, speaker.Stop));
+            Button("Stop talking", false, speaker.Stop), first: 1.6);
         Action(top, "Choose apps and chats", false, ShowChoices);
 
         var privacy = Card(Main, "Privacy");
@@ -209,8 +209,10 @@ public partial class MainWindow : Window
             {
                 var show = chats.Visibility != Visibility.Visible;
                 chats.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                more.Content = show ? "Hide chats" : "Choose chats";
+                more.Content = Words(show ? "Hide chats" : "Choose chats");
+                AutomationProperties.SetName(more, $"{(show ? "Hide" : "Choose")} chats in {app}");
             });
+            AutomationProperties.SetName(more, $"{(app == open ? "Hide" : "Choose")} chats in {app}");
             more.HorizontalAlignment = HorizontalAlignment.Left;
             more.Visibility = settings.Apps.IsOn(app) ? Visibility.Visible : Visibility.Collapsed;
             BuildChats(chats, app);
@@ -249,7 +251,10 @@ public partial class MainWindow : Window
         var box = new CheckBox { Content = text, IsChecked = on, Style = (Style)FindResource("Toggle") };
         AutomationProperties.SetName(box, label);
         if (note != null) AutomationProperties.SetHelpText(box, note);
-        box.Click += (_, _) => { change(box.IsChecked == true); settings.Save(); };
+        // Not Click: screen readers switch the box without clicking it.
+        void Changed(bool value) { change(value); settings.Save(); }
+        box.Checked += (_, _) => Changed(true);
+        box.Unchecked += (_, _) => Changed(false);
         parent.Children.Add(box);
         return box;
     }
@@ -263,10 +268,13 @@ public partial class MainWindow : Window
 
     Button Button(string label, bool primary, Action click)
     {
-        var b = new Button { Content = label, Style = (Style)FindResource(primary ? "Primary" : "Secondary") };
+        var b = new Button { Content = Words(label), Style = (Style)FindResource(primary ? "Primary" : "Secondary") };
+        AutomationProperties.SetName(b, label);
         b.Click += (_, _) => click();
         return b;
     }
+
+    static TextBlock Words(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
 
     Button Action(Panel parent, string label, bool primary, Action click)
     {
@@ -276,10 +284,10 @@ public partial class MainWindow : Window
         return b;
     }
 
-    static void Pair(Panel parent, UIElement a, UIElement b)
+    static void Pair(Panel parent, UIElement a, UIElement b, double first = 1)
     {
         var grid = new Grid { Margin = new Thickness(0, 6, 0, 6) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(first, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         Grid.SetColumn(b, 2);

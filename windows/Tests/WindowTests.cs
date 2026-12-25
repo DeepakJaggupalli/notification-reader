@@ -42,7 +42,11 @@ public class WindowTests
         window.UseTheme(false);
         window.ShowChoices();
         Save(window, "windows-choices");
+        window.Width = window.MinWidth;
+        window.Height = 700;
+        Save(window, "windows-narrow");
         window.Hide();
+        window.Dispatcher.InvokeShutdown();
     }
 
     static void Save(Window window, string name)
@@ -50,15 +54,8 @@ public class WindowTests
         window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         var root = (FrameworkElement)window.Content;
         Assert.True(root.ActualWidth > 300 && root.ActualHeight > 300);
-        var visual = new DrawingVisual();
-        using (var d = visual.RenderOpen())
-        {
-            var area = new Rect(0, 0, root.ActualWidth, root.ActualHeight);
-            d.DrawRectangle(window.Background, null, area);
-            d.DrawRectangle(new VisualBrush(root), null, area);
-        }
         var picture = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        picture.Render(visual);
+        picture.Render(root);
         var folder = Directory.CreateDirectory(Environment.GetEnvironmentVariable("SHOTS") ?? Path.Combine(Path.GetTempPath(), "nr-shots"));
         var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(picture) } };
         using var file = File.Create(Path.Combine(folder.FullName, name + ".png"));

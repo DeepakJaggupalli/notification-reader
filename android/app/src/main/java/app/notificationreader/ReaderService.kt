@@ -9,7 +9,9 @@ import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.text.format.DateFormat
 import java.util.Calendar
+import java.util.Date
 
 /** Android calls this for every notification. It decides what is new and what may be read aloud. */
 class ReaderService : NotificationListenerService() {
@@ -67,7 +69,7 @@ class ReaderService : NotificationListenerService() {
         val fresh = note.items.filter { isNew(sbn, note, it) }
         if (fresh.isEmpty()) return
         val why = if (!appOn) "this app is switched off" else quietReason(note)
-        val time = Calendar.getInstance().let { "%02d:%02d".format(it.get(Calendar.HOUR_OF_DAY), it.get(Calendar.MINUTE)) }
+        val time = DateFormat.getTimeFormat(this).format(Date())
         store.last = "${note.app}, $time: " + if (why == null) "read aloud" else "not read, because $why"
         if (why != null) testLog("SKIP $why") else fresh.forEach { speak(note, it) }
     }

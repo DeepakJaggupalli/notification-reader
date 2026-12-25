@@ -56,7 +56,7 @@ public sealed class Speaker : IDisposable
             {
                 stop.Reset();
                 if (job.Round != Volatile.Read(ref round)) continue;
-                synth ??= new SpeechSynthesizer();
+                synth ??= NewVoice();
                 Speak(synth, job);
             }
             catch (Exception e)
@@ -66,6 +66,15 @@ public sealed class Speaker : IDisposable
                 Failed?.Invoke("Windows could not play the voice. Check that a speaker and a Windows voice are available.");
             }
         }
+    }
+
+    static SpeechSynthesizer NewVoice()
+    {
+        var synth = new SpeechSynthesizer();
+        // Shorter pause after each message. Older versions of Windows 10 cannot change it.
+        if (Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent("Windows.Media.SpeechSynthesis.SpeechSynthesizerOptions", "AppendedSilence"))
+            synth.Options.AppendedSilence = SpeechAppendedSilence.Min;
+        return synth;
     }
 
     void Speak(SpeechSynthesizer synth, Job job)

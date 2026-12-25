@@ -91,12 +91,25 @@ jobs:
       - run: Get-ChildItem out | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with: { name: exe, path: out/NotificationReader.exe, retention-days: 7 }
+
+  windows-live:
+    needs: windows-app
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: exe, path: exe }
       - name: Real notifications
         shell: powershell
-        run: windows/ci/smoke.ps1 -Exe out/NotificationReader.exe -Work clean
+        run: windows/ci/smoke.ps1 -Exe exe/NotificationReader.exe -Work clean
 
   release:
-    needs: [android-rules, android-apps, android-phone, windows-rules, windows-app]
+    needs: [android-rules, android-apps, android-phone, windows-rules, windows-app, windows-live]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

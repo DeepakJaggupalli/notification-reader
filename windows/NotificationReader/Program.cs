@@ -28,6 +28,7 @@ public static class Program
         var log = Array.IndexOf(args, "--log");
         if (log >= 0 && log + 1 < args.Length) Log.To(Path.GetFullPath(args[log + 1]));
 
+        Log.Write("START " + Environment.OSVersion.Version);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) =>
         {
