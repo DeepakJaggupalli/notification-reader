@@ -33,8 +33,30 @@ public class LogicTests
         foreach (var c in Objects("sentences"))
         {
             var voices = c.TryGetValue("voices", out var v) ? Strings(v) : Array.Empty<string>();
-            var a = new Announcement((string)c["app"], (string)c["chat"], (string)c["sender"], (string)c["text"], Flag(c, "nameOnly"), Flag(c, "hidden"));
-            Assert.Equal(c["say"], Logic.Sentence(a, voices.Contains));
+            var before = c.TryGetValue("after", out var b) ? Of((Json)b) : null;
+            var style = new SpeechStyle(Flag(c, "short"), !Flag(c, "noEmoji"), Logic.SayAs(c.TryGetValue("saying", out var s) ? (string)s : ""));
+            Assert.Equal(c["say"], Logic.Sentence(Of(c), voices.Contains, before, style));
+        }
+    }
+
+    static Announcement Of(Json c) => new(
+        (string)c["app"], (string)c["chat"], (string)c["sender"], c.TryGetValue("text", out var t) ? (string)t : "", Flag(c, "nameOnly"), Flag(c, "hidden"))
+        { IsChat = Flag(c, "isChat"), Asked = Flag(c, "asked") };
+
+    [Fact] public void ShortForms() => Assert.Equal(Strings(Cases["shortForms"]), Logic.ShortForms.Split('\n'));
+    [Fact] public void TypedWords() { foreach (var c in Pairs("typed")) Assert.Equal(Strings(c[1]), Logic.Words((string)c[0])); }
+    [Fact] public void Words() { foreach (var c in Objects("words")) Assert.True((bool)c["has"] == Logic.HasWord((string)c["text"], Strings(c["words"])), Show(c)); }
+    [Fact] public void Missed() { foreach (var c in Objects("missed")) Assert.Equal(c["say"], Logic.Missed(Strings(c["apps"]))); }
+
+    [Fact]
+    public void Queues()
+    {
+        foreach (var c in Objects("queues"))
+        {
+            var queue = ((object[])c["queue"]).Select(Strings)
+                .Select(m => new Announcement(m[0], m[1], m[2], m[3]) { IsChat = m[0] == "WhatsApp", Asked = Flag(c, "asked") }).ToList();
+            Assert.Equal(c["next"], Logic.Sentence(Logic.Next(queue, (bool)c["short"]), _ => true));
+            Assert.Equal(c["left"], queue.Count);
         }
     }
 

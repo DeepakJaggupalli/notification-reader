@@ -30,18 +30,31 @@ public class WindowTests
         settings.Remember("OneDrive", "Files are synced"); settings.Remember("Gmail", "");
         settings.ChatRule("WhatsApp").Set("Office", false);
         settings.Apps.Set("OneDrive", false);
+        settings.SetImportant("WhatsApp", "Family", true);
+        settings.Words = "urgent, Ravi";
         using var speaker = new Speaker(silent: true);
         using var reader = new Reader(settings, speaker);
-        var window = new MainWindow(settings, speaker, reader) { ShowInTaskbar = false, Height = 1600 };
+        reader.Add(new Heard(DateTime.Today.AddHours(9), new Announcement("WhatsApp", "Family", "", "Ravi: dinner is ready") { IsChat = true }, null, false));
+        reader.Add(new Heard(DateTime.Today.AddHours(10), new Announcement("Gmail", "Your code", "", "482910", Hidden: true), null, false));
+        reader.Add(new Heard(DateTime.Today.AddHours(11), new Announcement("Telegram", "Sita", "", string.Join(" ", new string[40]).Replace(" ", "are you coming tomorrow ")) { IsChat = true }, "the laptop was locked", true));
+        var window = new MainWindow(settings, speaker, reader) { ShowInTaskbar = false };
         window.Open();
         foreach (var dark in new[] { false, true })
         {
             window.UseTheme(dark);
+            window.ShowMain();
             Save(window, dark ? "windows-main-dark" : "windows-main");
+            window.ShowPage("Recent");
+            Save(window, dark ? "windows-recent-dark" : "windows-recent");
         }
         window.UseTheme(false);
-        window.ShowChoices();
-        Save(window, "windows-choices");
+        window.Height = 1000;
+        foreach (var page in new[] { "Apps and chats", "What you hear", "Quiet times", "Voice", "Phone and laptop", "Start and updates", "Pause" })
+        {
+            window.ShowPage(page);
+            Save(window, "windows-" + page.Split(' ')[0].ToLowerInvariant());
+        }
+        window.ShowPage("What you hear");
         window.Width = window.MinWidth;
         window.Height = 700;
         Save(window, "windows-narrow");

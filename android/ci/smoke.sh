@@ -56,6 +56,11 @@ wait_for "CONNECTED"
 
 say Family "Ravi:dinner is ready"
 wait_for "SPEAK Shell, Ravi in Family: dinner is ready -> true"
+# A chat app sends all older messages again with every new one. Each must be read once, and the chat is named once.
+for step in 1 2 3 4; do fake --ei step $step; sleep 1; done
+wait_for "SPEAK Notification Reader, Ravi in Trip: first message -> true"
+wait_for "SPEAK Sita: second message -> true"
+wait_for "SPEAK Ravi: third message -> true"
 say Office "Boss:come early"
 wait_for "SKIP this chat is switched off"
 say Office "Boss:this is urgent"
@@ -68,12 +73,7 @@ post "-S bigtext -t Battery a1 'charge now'"
 wait_for "SPEAK Shell, Battery: charge now -> true"
 post "-S bigtext -t Battery a2 'charge now'"
 
-# A chat app sends all older messages again with every new one. Each must be read once, and the chat is named once.
-for step in 1 2 3 4; do fake --ei step $step; sleep 1; done
-wait_for "SPEAK Notification Reader, Ravi in Trip: first message -> true"
-wait_for "SPEAK Sita: second message -> true"
-wait_for "SPEAK Ravi: third message -> true"
-sleep 2 # time for a late summary to appear, if it wrongly would
+sleep 2
 times 1 "first message"
 times 1 "second message"
 times 1 "third message"
@@ -96,7 +96,7 @@ if [ $DND = yes ]; then
   say Mom "Mom:please call me"
   wait_for "SPEAK Shell, Mom: please call me -> true"
   adb shell cmd notification set_dnd off
-  wait_for "Ravi in Family: late night joke -> true" # what was missed
+  wait_for "late night joke -> true" # what was missed
 fi
 
 wait_for "DONE" # the voice engine really played something to the end

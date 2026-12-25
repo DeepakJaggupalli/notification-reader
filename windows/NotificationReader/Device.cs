@@ -59,6 +59,16 @@ public static class Device
         catch (EntryPointNotFoundException) { return false; }
     }
 
+    /// <summary>True when a key was pressed or the mouse was moved in the last minute.</summary>
+    public static bool InUse()
+    {
+        var last = new LastInput { Size = 8 };
+        return GetLastInputInfo(ref last) && unchecked((uint)Environment.TickCount - last.Time) < 60_000;
+    }
+
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput last);
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
+
     [DllImport("ntdll.dll")]
     static extern int NtQueryWnfStateData(ref ulong name, IntPtr type, IntPtr scope, out uint changes, out uint value, ref uint size);
 

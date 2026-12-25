@@ -12,18 +12,33 @@ namespace NotificationReader;
 public sealed class Settings
 {
     // Choices that can be copied to and from the phone.
-    public bool Otp = true, Headphones, NameOnly, Quiet;
-    public int QuietStart = 22 * 60, QuietEnd = 7 * 60, Speed = 100;
+    public bool Otp = true, Headphones, NameOnly, Short, NoEmoji, Quiet, Remind, CatchUp;
+    public int QuietStart = 22 * 60, QuietEnd = 7 * 60, Speed = 100, Volume = 100;
     public Rule Apps = new();
     public Dictionary<string, Rule> Chats = new();
+    /// <summary>Chats with a star, by app.</summary>
+    public Dictionary<string, SortedSet<string>> Important = new();
+    /// <summary>What the user typed: words that are always read, words that are never read, and words to say in another way.</summary>
+    public string Words = "", Skip = "", SayAs = Logic.ShortForms;
 
     // Choices for this laptop only.
-    public bool Enabled = true, LeaveChats, QuietDnd = true, QuietLocked = true, QuietMic = true, TrayHintShown;
+    public bool Enabled = true, LeaveChats, QuietDnd = true, QuietLocked = true, QuietMic = true, QuietUsing, ReadKey, TrayHintShown;
     public string Voice = "";
     /// <summary>Apps and chats that have sent something, only used to show choices.</summary>
     public Dictionary<string, SortedSet<string>> Seen = new();
 
     string? path;
+
+    /// <summary>Raised after every change.</summary>
+    public event Action? Saved;
+
+    public bool IsImportant(string app, string chat) => Important.TryGetValue(app, out var chats) && chats.Contains(chat);
+
+    public void SetImportant(string app, string chat, bool on)
+    {
+        if (!Important.TryGetValue(app, out var chats)) Important[app] = chats = new SortedSet<string>(StringComparer.Ordinal);
+        if (on) chats.Add(chat); else chats.Remove(chat);
+    }
 
     public Rule ChatRule(string app) => Chats.TryGetValue(app, out var r) ? r : Chats[app] = new Rule();
     public bool ChatOn(string app, string chat) => !Chats.TryGetValue(app, out var r) || r.IsOn(chat);
@@ -60,6 +75,7 @@ public sealed class Settings
 
     public void Save()
     {
+        Saved?.Invoke();
         if (path == null) return;
         try
         {
@@ -81,6 +97,7 @@ public sealed class Settings
         new Settings().Read(json, wholeFile: false);
         Read(json, wholeFile: false);
         foreach (var p in Chats) foreach (var chat in p.Value.On.Concat(p.Value.Off)) Remember(p.Key, chat);
+        foreach (var p in Important) foreach (var chat in p.Value) Remember(p.Key, chat);
         foreach (var app in Apps.On.Concat(Apps.Off)) Remember(app, "");
         Save();
     }
@@ -94,18 +111,21 @@ public sealed class Settings
             ["version"] = 1,
             ["settings"] = new Dictionary<string, object>
             {
-                ["otp"] = Otp, ["headphones"] = Headphones, ["nameOnly"] = NameOnly, ["quiet"] = Quiet,
-                ["quietStart"] = QuietStart, ["quietEnd"] = QuietEnd, ["speed"] = Speed,
+                ["otp"] = Otp, ["headphones"] = Headphones, ["nameOnly"] = NameOnly, ["short"] = Short, ["noEmoji"] = NoEmoji,
+                ["quiet"] = Quiet, ["remind"] = Remind, ["catchUp"] = CatchUp,
+                ["quietStart"] = QuietStart, ["quietEnd"] = QuietEnd, ["speed"] = Speed, ["volume"] = Volume,
             },
             ["apps"] = Of(Apps),
             ["chats"] = Chats.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => Of(p.Value)),
+            ["important"] = Important.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => (object)p.Value.ToArray()),
+            ["words"] = Words, ["skip"] = Skip, ["say"] = SayAs,
         };
         if (wholeFile)
         {
             o["laptop"] = new Dictionary<string, object>
             {
                 ["enabled"] = Enabled, ["leaveChats"] = LeaveChats, ["quietDnd"] = QuietDnd, ["quietLocked"] = QuietLocked,
-                ["quietMic"] = QuietMic, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice,
+                ["quietMic"] = QuietMic, ["quietUsing"] = QuietUsing, ["readKey"] = ReadKey, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice,
             };
             o["seen"] = Seen.ToDictionary(p => p.Key, p => (object)p.Value.ToArray());
         }
@@ -118,16 +138,21 @@ public sealed class Settings
         if (o == null || !"notification-reader".Equals(Get(o, "app")) || Get(o, "settings") is not Dictionary<string, object> s)
             throw new FormatException("Not a Notification Reader file");
         Otp = Flag(s, "otp", true); Headphones = Flag(s, "headphones", false);
-        NameOnly = Flag(s, "nameOnly", false); Quiet = Flag(s, "quiet", false);
+        NameOnly = Flag(s, "nameOnly", false); Short = Flag(s, "short", false); NoEmoji = Flag(s, "noEmoji", false);
+        Quiet = Flag(s, "quiet", false); Remind = Flag(s, "remind", false); CatchUp = Flag(s, "catchUp", false);
         QuietStart = Number(s, "quietStart", 22 * 60, 0, 1439); QuietEnd = Number(s, "quietEnd", 7 * 60, 0, 1439);
-        Speed = Number(s, "speed", 100, 50, 200);
+        Speed = Number(s, "speed", 100, 50, 200); Volume = Number(s, "volume", 100, 10, 100);
         Apps = RuleOf(Get(o, "apps"));
         Chats = Map(Get(o, "chats")).ToDictionary(p => p.Key, p => RuleOf(p.Value));
+        // Files of version 1.1 do not have these.
+        foreach (var p in Map(Get(o, "important"))) Important[p.Key] = new SortedSet<string>(Names(p.Value), StringComparer.Ordinal);
+        Words = Get(o, "words") as string ?? Words; Skip = Get(o, "skip") as string ?? Skip; SayAs = Get(o, "say") as string ?? SayAs;
         if (!wholeFile) return;
         var l = Map(Get(o, "laptop"));
         Enabled = Flag(l, "enabled", true); LeaveChats = Flag(l, "leaveChats", false);
         QuietDnd = Flag(l, "quietDnd", true); QuietLocked = Flag(l, "quietLocked", true);
-        QuietMic = Flag(l, "quietMic", true); TrayHintShown = Flag(l, "trayHintShown", false);
+        QuietMic = Flag(l, "quietMic", true); QuietUsing = Flag(l, "quietUsing", false);
+        ReadKey = Flag(l, "readKey", false); TrayHintShown = Flag(l, "trayHintShown", false);
         Voice = Get(l, "voice") as string ?? "";
         Seen = Map(Get(o, "seen")).ToDictionary(p => p.Key, p => new SortedSet<string>(Names(p.Value), StringComparer.CurrentCultureIgnoreCase));
     }

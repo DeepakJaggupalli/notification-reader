@@ -14,7 +14,8 @@ namespace NotificationReader;
 
 /// <summary>
 /// Starts the app, keeps one copy running and shows the icon near the clock.
-/// --tray starts without a window. For testing: --log FILE writes what happens, --silent plays no sound.
+/// --tray starts without a window. For testing: --log FILE writes what happens and reminds after 15 seconds
+/// instead of 5 minutes, --silent plays no sound.
 /// </summary>
 public static class Program
 {
@@ -46,8 +47,10 @@ public static class Program
         var settings = Settings.Load();
         using var speaker = new Speaker(args.Contains("--silent"));
         using var reader = new Reader(settings, speaker);
+        if (Log.IsOn) reader.RemindAfter = TimeSpan.FromSeconds(15);
         var window = new MainWindow(settings, speaker, reader);
         using var tray = new Tray(settings, speaker, reader, window, app);
+        using var keys = new HotKeys(settings, speaker, reader);
 
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.Dispatcher.BeginInvoke(new Action(window.Open)), null, -1, false);
         reader.Start();
@@ -80,14 +83,20 @@ sealed class Tray : IDisposable
     public Tray(Settings settings, Speaker speaker, Reader reader, MainWindow window, Application app)
     {
         var menu = new Forms.ContextMenuStrip();
-        var pause = new Forms.ToolStripMenuItem("Read notifications aloud", null, (_, _) => window.SetEnabled(!settings.Enabled));
+        var enabled = new Forms.ToolStripMenuItem("Read notifications aloud", null, (_, _) => window.SetEnabled(!settings.Enabled));
+        var pause = new Forms.ToolStripMenuItem("", null, (_, _) => reader.Pause(reader.Paused ? DateTime.MinValue : DateTime.Now.AddHours(1)));
         menu.Items.Add("Open", null, (_, _) => window.Open());
+        menu.Items.Add(enabled);
         menu.Items.Add(pause);
         menu.Items.Add("Read my notifications now", null, async (_, _) => await reader.ReadDrawer());
         menu.Items.Add("Stop talking", null, (_, _) => speaker.Stop());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => { speaker.Stop(); app.Shutdown(); });
-        menu.Opening += (_, _) => pause.Checked = settings.Enabled;
+        menu.Opening += (_, _) =>
+        {
+            enabled.Checked = settings.Enabled;
+            pause.Text = reader.Paused ? $"Go on reading (paused until {reader.PausedUntil:t})" : "Pause for 1 hour";
+        };
 
         using var image = Application.GetResourceStream(new Uri("pack://application:,,,/NotificationReader;component/app.ico")).Stream;
         icon = new Forms.NotifyIcon { Icon = new Icon(image, Forms.SystemInformation.SmallIconSize), Text = "Notification Reader", ContextMenuStrip = menu, Visible = true };

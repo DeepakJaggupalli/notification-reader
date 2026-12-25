@@ -1,7 +1,7 @@
 # Runs the real app from an empty folder, posts real Windows notifications and checks what it does with them.
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
 # -Denied is for a computer that does not let apps see notifications: the app must then say so.
-# -TestComputer also switches Do not disturb on and off in Windows or, together with -Denied, really locks the screen.
+# -TestComputer also switches Do not disturb on and off in Windows and presses keys or, together with -Denied, really locks the screen.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$TestComputer)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -11,15 +11,15 @@ $log = Join-Path $Work 'log.txt'
 $from = 'Test Chat' # the made-up app that sends the notifications
 Remove-Item $log -ErrorAction SilentlyContinue
 
-# Choices a user could have made: only one app is read, and its Office chat is switched off.
+# Choices a user could have made: only one app is read, its Office chat is switched off and its Mom chat has a star.
 # This also keeps real messages out of the log when the test runs on someone's own laptop.
 # Do not disturb is ignored at first, because some test computers start with it on.
-$settings = '{"app":"notification-reader","version":1,"settings":{},"apps":{"default":false,"on":["Test Chat"],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"laptop":{"quietDnd":false,"quietMic":false,"quietLocked":false}}'
+$settings = '{"app":"notification-reader","version":1,"settings":{"remind":true,"catchUp":true},"apps":{"default":false,"on":["Test Chat"],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"important":{"Test Chat":["Mom"]},"words":"urgent","skip":"big sale","laptop":{"quietDnd":false,"quietMic":false,"quietLocked":false,"readKey":true}}'
 [IO.File]::WriteAllText((Join-Path $Work 'NotificationReader.settings.json'), $settings)
 
 function Read-Log { if (Test-Path $log) { [IO.File]::ReadAllText($log) } else { '' } }
 function Assert-Seen($text) {
-  foreach ($i in 1..50) { if ((Read-Log).Contains($text)) { "ok: $text"; return }; Start-Sleep -Milliseconds 300 }
+  foreach ($i in 1..100) { if ((Read-Log).Contains($text)) { "ok: $text"; return }; Start-Sleep -Milliseconds 300 }
   throw "never saw: $text`n--- log`n$(Read-Log)"
 }
 function Assert-Never($text) { if ((Read-Log).Contains($text)) { throw "should not appear: $text`n--- log`n$(Read-Log)" }; "ok, never: $text" }
@@ -53,17 +53,33 @@ function Get-Window {
   throw 'the window did not open'
 }
 function Find-Control($name) {
-  $c = $window.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition $ui::NameProperty, $name))
+  $c = $window.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $name } | Select-Object -First 1
   if (-not $c) { throw "not in the window: $name" }
   $c
 }
 function Switch-Choice($name) { (Find-Control $name).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+function Push-Button($name) {
+  (Find-Control $name).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Start-Sleep -Milliseconds 400
+}
+# Reads something long, so that there is time to stop it.
+function Send-Story($part) {
+  Send-Toast 'Story' "Part $part. $('and then they walked a little further ' * 12)"
+  Assert-Seen "SPEAK $from, Story: Part $part."
+}
 
 Add-Type -Namespace Smoke -Name Native -UsingNamespace System.Text -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string name);
 [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int process);
 [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+public static void Press(params byte[] keys) {
+  foreach (var k in keys) keybd_event(k, 0, 0, IntPtr.Zero);
+  for (var i = keys.Length - 1; i >= 0; i--) keybd_event(keys[i], 0, 2, IntPtr.Zero);
+}
+public static void HotKey(IntPtr window, char key) { int p; PostThreadMessage(GetWindowThreadProcessId(window, out p), 0x0312, (IntPtr)(int)key, IntPtr.Zero); }
 public static int Tell(int process, uint message, int what) {
   var told = 0; var h = IntPtr.Zero;
   while ((h = FindWindowEx(IntPtr.Zero, h, null, null)) != IntPtr.Zero) {
@@ -77,6 +93,11 @@ public static int Tell(int process, uint message, int what) {
 # Tells the app that the screen was locked or unlocked, with the message Windows sends. The screen stays as it is.
 function Send-Lock([bool]$locked) {
   if ([Smoke.Native]::Tell($app.Id, 0x02B1, $(if ($locked) { 7 } else { 8 })) -lt 1) { throw 'the app does not listen for the lock' }
+}
+
+# Presses Ctrl+Alt and this key. On someone's own laptop only the app gets the message that Windows would send.
+function Send-Keys([char]$key) {
+  if ($TestComputer) { [Smoke.Native]::Press(0x11, 0x12, [byte]$key) } else { [Smoke.Native]::HotKey([IntPtr]$window.Current.NativeWindowHandle, $key) }
 }
 
 # Uses the real switch in Windows Settings.
@@ -122,11 +143,17 @@ try {
   Assert-Seen "SPEAK $from, Family: Ravi: dinner is ready |"
   Send-Toast 'Office' 'come early'
   Assert-Seen "SKIP ${from}: this chat is switched off"
+  Send-Toast 'Office' 'this is urgent'
+  Assert-Seen "SPEAK $from, Office: this is urgent |"
+  Send-Toast 'Family' 'our big sale starts'
+  Assert-Seen "SKIP ${from}: it has a word you skip"
   Send-Toast 'Bank' 'your OTP is 482910'
   Assert-Seen "SPEAK $from, Bank: a code, not read aloud |"
   Send-Toast 'Family' 'Ravi: dinner is ready'
   Assert-Seen "SKIP ${from}: repeat"
+  Assert-Seen "SPEAK Reminder, $from, Office: this is urgent |"
   Assert-Never 'come early'
+  Assert-Never 'our big sale'
   Assert-Never '482910'
   Assert-Never 'ERROR'
   Assert-Never 'CRASH'
@@ -139,20 +166,58 @@ try {
 
   # The second start opened the window of the first. Use its real buttons.
   $window = Get-Window
-  (Find-Control 'Read my notifications now').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Push-Button 'Read my notifications now'
   Assert-Seen 'DRAWER'
+  Push-Button 'Stop talking'
+  Assert-Seen 'STOPPED'
   if ($TestComputer) {
     Set-DoNotDisturb 'On'
     Send-Toast 'Family' 'Ravi: read, because the choice is off'
     Assert-Seen "SPEAK $from, Family: Ravi: read, because the choice is off |"
+    Push-Button 'Quiet times'
     Switch-Choice 'Obey Do not disturb'
+    Push-Button 'Back'
     Send-Toast 'Family' 'Ravi: sent while quiet'
     Assert-Seen "SKIP ${from}: Do not disturb was on"
     Assert-Never 'sent while quiet'
+    Send-Toast 'Mom' 'please call me'
+    Assert-Seen "SPEAK $from, Mom: please call me |" # this chat has a star
     Set-DoNotDisturb 'Off'
-    Send-Toast 'Family' 'Ravi: sent afterwards'
-    Assert-Seen "SPEAK $from, Family: Ravi: sent afterwards |"
+    Assert-Seen "SPEAK $from, Family: Ravi: sent while quiet |" # what was missed
   }
+
+  Push-Button 'Pause'
+  Push-Button '30 minutes'
+  Send-Toast 'Family' 'Ravi: sent during the pause'
+  Assert-Seen "SKIP ${from}: you paused it"
+  Assert-Never 'sent during the pause'
+  Push-Button 'Recent (1 missed)'
+  Push-Button 'Test Chat Family Ravi: sent during the pause'
+  Assert-Seen "SPEAK $from, Family: Ravi: sent during the pause |" # the user asked for it
+  Push-Button 'Back'
+  Push-Button 'Go on reading'
+
+  Send-Story 1
+  Send-Keys 'S'
+  Assert-Seen 'KEY S'
+  $drawers = [regex]::Matches((Read-Log), 'DRAWER').Count
+  Send-Keys 'R'
+  Assert-Seen 'KEY R'
+  Start-Sleep 1
+  if ([regex]::Matches((Read-Log), 'DRAWER').Count -le $drawers) { throw 'the keys did not read the notifications' }
+  Push-Button 'Stop talking'
+  'ok: the shortcut keys work'
+  if ($TestComputer) {
+    Push-Button 'Quiet times'
+    Switch-Choice 'Stay quiet while I am using the laptop'
+    [Smoke.Native]::Press(0x7E) # F15, which does nothing
+    Send-Toast 'Family' 'Ravi: sent while busy'
+    Assert-Seen "SKIP ${from}: you were using the laptop"
+    Switch-Choice 'Stay quiet while I am using the laptop'
+    Push-Button 'Back'
+    Assert-Seen "SPEAK $from, Family: Ravi: sent while busy |"
+  }
+
   Switch-Choice 'Read notifications aloud'
   Send-Toast 'Family' 'Ravi: this one stays quiet'
   Assert-Seen "SKIP ${from}: reading is switched off"
@@ -164,14 +229,16 @@ try {
   'processor use while waiting: {0:0.0}% of one core, memory {1:0} MB' -f (($app.TotalProcessorTime.TotalSeconds - $cpu) * 10), ($app.PrivateMemorySize64 / 1MB)
 
   Switch-Choice 'Read notifications aloud'
+  Push-Button 'Quiet times'
   Switch-Choice 'Stay quiet while the laptop is locked'
+  Push-Button 'Back'
   Send-Lock $true
   Send-Toast 'Family' 'Ravi: sent while locked'
   Assert-Seen "SKIP ${from}: the laptop was locked"
   Assert-Never 'sent while locked'
   Send-Lock $false
-  Send-Toast 'Family' 'Ravi: sent after unlocking'
-  Assert-Seen "SPEAK $from, Family: Ravi: sent after unlocking |"
+  Assert-Seen "SPEAK $from, Family: Ravi: sent while locked |" # what was missed
+  Assert-Never 'CRASH'
   'ALL WINDOWS CHECKS PASSED'
 }
 finally {

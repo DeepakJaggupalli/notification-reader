@@ -7,7 +7,18 @@ namespace NotificationReader;
 
 /// <summary>One notification, ready to be spoken.</summary>
 public sealed record Announcement(
-    string App, string Chat, string Sender, string Text, bool NameOnly = false, bool Hidden = false);
+    string App, string Chat, string Sender, string Text, bool NameOnly = false, bool Hidden = false)
+{
+    /// <summary>Messages of one chat belong together. Other notifications do not.</summary>
+    public bool IsChat { get; init; }
+    /// <summary>The user asked for this one, so it is read in full even when messages are kept short.</summary>
+    public bool Asked { get; init; }
+    /// <summary>Goes before everything else that waits.</summary>
+    public bool Important { get; init; }
+}
+
+/// <summary>How the user wants things to be said. Say holds words that are said in another way.</summary>
+public sealed record SpeechStyle(bool Short = false, bool Emojis = true, IReadOnlyDictionary<string, string>? Say = null);
 
 /// <summary>An on/off choice for many names: a default, and a list of exceptions for each default.</summary>
 public sealed class Rule
@@ -42,8 +53,9 @@ public sealed class Repeats(TimeSpan window)
 /// <summary>Plain rules with no Windows code. shared/cases.json lists what they must do.</summary>
 public static class Logic
 {
-    const string Emoji = "(?:[\uD83C-\uD83E][\uDC00-\uDFFF]|[\u2600-\u27BF])";
-    const int Limit = 1000;
+    const string Emoji = "(?:[\uD83C-\uD83E][\uDC00-\uDFFF]|[\u2600-\u27BF\u2B00-\u2BFF])";
+    const string WordStart = @"(?<![\p{L}\p{N}])", WordEnd = @"(?![\p{L}\p{N}])";
+    const int Limit = 1000, ShortLimit = 160;
     const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
     static readonly Regex CodeWord = new(
@@ -57,6 +69,7 @@ public static class Logic
     static readonly Regex SameEmoji = new("(" + Emoji + "\uFE0F?)\\1+");
     static readonly Regex EmojiRun = new(Emoji + "(?:" + Emoji + "|\uFE0F|\u200D)*");
     static readonly Regex Space = new(@"\s+");
+    static readonly Regex SentenceEnd = new("[.!?।](?= )");
     static readonly Regex Domain = new(@"^(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})$", NoCase);
 
     static readonly HashSet<string> ChatApps = new(StringComparer.OrdinalIgnoreCase)
@@ -78,6 +91,13 @@ public static class Logic
         ["outlook.live.com"] = "Outlook", ["outlook.office.com"] = "Outlook", ["youtube.com"] = "YouTube",
     };
 
+    /// <summary>Short forms from chats that a voice would spell letter by letter. The user can change this list.</summary>
+    public static readonly string ShortForms = string.Join("\n",
+        "abt = about", "b4 = before", "bcoz = because", "bcz = because", "brb = be right back", "btw = by the way", "cuz = because",
+        "gm = good morning", "gn = good night", "gr8 = great", "hbd = happy birthday", "idk = I don't know", "lmk = let me know",
+        "msg = message", "nvm = never mind", "omw = on my way", "pls = please", "plz = please", "ppl = people", "sry = sorry",
+        "thx = thanks", "tmrw = tomorrow", "ttyl = talk to you later", "ty = thank you", "wbu = what about you", "wyd = what are you doing");
+
     static bool HasCode(string text) => BareCode.IsMatch(text) || (CodeWord.IsMatch(text) && Digits.IsMatch(text));
 
     /// <summary>True when the notification carries an OTP or similar code. A chat's name is not part of the message.</summary>
@@ -91,12 +111,46 @@ public static class Logic
     /// <summary>"Family (3 messages)" becomes "Family".</summary>
     public static string ChatName(string raw) => Counter.Replace(raw, "").Trim();
 
-    public static string CleanText(string text)
+    /// <summary>The words someone typed, separated by commas.</summary>
+    public static List<string> Words(string typed) =>
+        typed.Split(',', ';', '\n').Select(w => w.Trim()).Where(w => w.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(50).ToList();
+
+    static string AnyOf(IEnumerable<string> words) => "(" + string.Join("|", words.OrderByDescending(w => w.Length).Select(Regex.Escape)) + ")";
+
+    /// <summary>True when the text has one of the words, as a whole word.</summary>
+    public static bool HasWord(string text, IReadOnlyCollection<string> words) =>
+        words.Count > 0 && Regex.IsMatch(text, WordStart + AnyOf(words) + WordEnd, NoCase);
+
+    /// <summary>Lines such as "brb = be right back".</summary>
+    public static Dictionary<string, string> SayAs(string typed)
     {
-        var t = Space.Replace(SameEmoji.Replace(Marks.Replace(Url.Replace(text, "link"), ""), "$1"), " ").Trim();
-        if (t.Length <= Limit) return t;
-        var cut = t.LastIndexOf(' ', Limit);
-        return t.Substring(0, cut > Limit / 2 ? cut : Limit) + ", and more";
+        var say = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var parts in typed.Split('\n').Select(line => line.Split(new[] { '=' }, 2)))
+            if (parts.Length == 2 && parts[0].Trim() is { Length: > 0 } word) say[word] = parts[1].Trim();
+        return say;
+    }
+
+    /// <summary>Says the words of the list in the other way. "500 gm" is a weight and "GM" can be a name, so those stay.</summary>
+    static string ReplaceWords(string text, IReadOnlyDictionary<string, string>? say)
+    {
+        if (say == null || say.Count == 0) return text;
+        string Other(string word) =>
+            word.Length < 3 && word == word.ToUpperInvariant() ? word : say.TryGetValue(word, out var other) ? other : word;
+        return Regex.Replace(text, WordStart + "(?<![0-9] )" + AnyOf(say.Keys) + WordEnd, m => Other(m.Value), NoCase);
+    }
+
+    /// <param name="keepShort">Only the start of a long text.</param>
+    /// <param name="emojis">False leaves them out.</param>
+    public static string CleanText(string text, bool keepShort = false, bool emojis = true)
+    {
+        var plain = Marks.Replace(Url.Replace(text, "link"), "");
+        var t = Space.Replace(emojis ? SameEmoji.Replace(plain, "$1") : EmojiRun.Replace(plain, " "), " ").Trim();
+        if (t.Length == 0) return emojis ? text.Trim() : "an emoji";
+        var limit = keepShort ? ShortLimit : Limit;
+        if (t.Length <= limit) return t;
+        var end = keepShort ? SentenceEnd.Matches(t.Substring(0, limit + 1)).Cast<Match>().Select(m => m.Index).LastOrDefault() : 0;
+        var space = t.LastIndexOf(' ', limit);
+        return t.Substring(0, end >= limit / 3 ? end : space > limit / 2 ? space : limit) + ", and more";
     }
 
     /// <summary>Names are read without decoration, unless decoration is all there is.</summary>
@@ -108,15 +162,24 @@ public static class Logic
         return plain.Length > 0 ? plain : n;
     }
 
-    /// <summary>The words to speak. canSpeak says whether the device has a voice for a language.</summary>
-    public static string Sentence(Announcement a, Func<string, bool> canSpeak)
+    /// <summary>
+    /// The words to speak. canSpeak says whether the device has a voice for a language.
+    /// before is what was spoken just now: the same chat is not named again, nor the same person.
+    /// </summary>
+    public static string Sentence(Announcement a, Func<string, bool> canSpeak, Announcement? before = null, SpeechStyle? style = null)
     {
+        SpeechStyle how = style ?? new SpeechStyle();
         bool Readable(string s) => Language(s) is not { } tag || canSpeak(tag);
         string Usable(string s) => Readable(s) && !(a.Hidden && Digits.IsMatch(s)) ? s : "";
-        var app = string.IsNullOrWhiteSpace(a.App) ? "Notification" : a.App;
-        var chat = Usable(CleanName(a.Chat));
+        string Name(string s)
+        {
+            var name = CleanName(s);
+            return how.Say != null && how.Say.TryGetValue(name, out var other) ? other : name;
+        }
+        var app = Name(a.App) is { Length: > 0 } known ? known : "Notification";
+        var chat = Usable(Name(a.Chat));
         if (string.Equals(chat, app, StringComparison.OrdinalIgnoreCase)) chat = "";
-        var who = Usable(CleanName(a.Sender));
+        var who = Usable(Name(a.Sender));
         if (who == chat) who = "";
         var from = (who, chat) switch
         {
@@ -125,9 +188,31 @@ public static class Logic
             (_, "") => $"{app}, {who}",
             _ => $"{app}, {who} in {chat}",
         };
-        if (a.Hidden) return $"{from}: a code, not read aloud";
+        var sameChat = a.IsChat && before != null && before.App == a.App && before.Chat == a.Chat;
+        var lead = sameChat && before!.Sender == a.Sender ? "" : sameChat && who.Length > 0 ? $"{who}: " : $"{from}: ";
+        if (a.Hidden) return lead + "a code, not read aloud";
         if (a.NameOnly || string.IsNullOrWhiteSpace(a.Text)) return from;
-        return Readable(a.Text) ? $"{from}: {CleanText(a.Text)}" : $"{from}: message in {LanguageName(Language(a.Text))}";
+        if (!Readable(a.Text)) return $"{lead}message in {LanguageName(Language(a.Text))}";
+        return lead + CleanText(a.IsChat ? ReplaceWords(a.Text, how.Say) : a.Text, how.Short && !a.Asked, how.Emojis);
+    }
+
+    /// <summary>Takes the next one to speak. With keepShort, many waiting messages of one chat become one sentence.</summary>
+    public static Announcement Next(List<Announcement> queue, bool keepShort)
+    {
+        var a = queue[0];
+        queue.RemoveAt(0);
+        bool Same(Announcement b) => b.IsChat && !b.Asked && b.App == a.App && b.Chat == a.Chat;
+        if (!keepShort || !Same(a) || queue.Count(Same) < 3) return a;
+        return a with { Sender = "", Text = $"{queue.RemoveAll(Same) + 1} messages", NameOnly = false, Hidden = false };
+    }
+
+    /// <summary>What was missed, counted by app: one name for each notification.</summary>
+    public static string Missed(IReadOnlyCollection<string> apps)
+    {
+        var counts = apps.GroupBy(a => a).OrderByDescending(g => g.Count()).Select(g => $"{g.Count()} from {g.Key}").ToList();
+        if (counts.Count == 1) return $"You missed {apps.Count} notifications from {apps.First()}";
+        if (counts.Count > 4) counts = counts.Take(3).Append("some from other apps").ToList();
+        return $"You missed {apps.Count} notifications: {string.Join(", ", counts.Take(counts.Count - 1))} and {counts[counts.Count - 1]}";
     }
 
     /// <summary>Language tag from the script used in the text, or null for the device's default voice.</summary>
