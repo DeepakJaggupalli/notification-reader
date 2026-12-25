@@ -6,7 +6,7 @@ PKG=app.notificationreader
 SHOTS=${SHOTS:-shots}; mkdir -p "$SHOTS"
 
 log()      { adb logcat -d -v raw -s NotifReader:I; }
-crashes()  { adb logcat -d -s AndroidRuntime:E | grep -F "Process: $PKG" || true; }
+crashes()  { adb logcat -d -s AndroidRuntime:E ActivityManager:E | grep -E "Process: $PKG|ANR in $PKG" || true; }
 fail()     { echo "FAILED: $1"; echo "--- log"; log; adb logcat -d -s AndroidRuntime:E | tail -40; adb exec-out screencap -p > "$SHOTS/failed.png"; exit 1; }
 ok()       { echo "ok: $1"; }
 wait_for() { for _ in $(seq 1 60); do if log | grep -qF -- "$1"; then ok "$1"; return; fi; sleep 0.5; done; fail "never saw: $1"; }
@@ -20,6 +20,9 @@ tap() {
   adb shell input tap $xy; sleep 1.5
 }
 shot()     { adb exec-out screencap -p > "$SHOTS/$1.png"; }
+
+# On a slow virtual phone other apps can hang. Their message must not cover this app. Its own faults are found in the log.
+adb shell settings put global hide_error_dialogs 1
 
 echo "=== test build"
 adb install -r -g "$1" >/dev/null
