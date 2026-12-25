@@ -85,10 +85,13 @@ object Logic {
     /** With one of these words, any number of 4 to 8 digits is taken for a code. */
     private val codeWord = Regex(
         "(?<![A-Za-z])($SECRET|cvv|c[oó]digos?|(?:login|access|security|sign-?in) tokens?)(?![A-Za-z])" +
-            "|ओटीपी|कोड|पासवर्ड|पिन|ఓటీపీ|ఓటిపి|కోడ్|ஓடிபி|ಒಟಿಪಿ|ಕೋಡ್|ഒടിപി|ওটিপি|ઓટીપી|ਓਟੀਪੀ",
+            // Not as a part of names such as विपिन, कोझिकोड and कोडाइकनाल.
+            """|(?<![\p{L}\p{M}])(?:ओटीपी|पासवर्ड|(?:पास|एम|टी|एटीएम)?(?:कोड|पिन)(?:चा|ची|चे|च्या|ला|ने|साठी)?(?![\p{L}\p{M}])|ఓటీపీ|ఓటిపి|కోడ్|పాస్కోడ్|ஓடிபி|ಒಟಿಪಿ|ಕೋಡ್|ಪಾಸ್ಕೋಡ್|ഒടിപി|ওটিপি|ઓટીપી|ਓਟੀਪੀ)""",
         RegexOption.IGNORE_CASE
     )
     private val digits = Regex("(?<![0-9])([0-9]{4,8}|[0-9]{3}[- ][0-9]{3,4}|[0-9](?:[ -][0-9]){3,7})(?![0-9])")
+    /** What Android 15 and newer write in the place of a message that looks like a code. */
+    private val withheld = Regex("""\W*sensitive notification content hidden\W*""", RegexOption.IGNORE_CASE)
     /** Nothing but six digits, or "its 482910". An amount such as 150000/- is not a code. */
     private val bareCode = Regex(
         """[^\p{L}\p{N}₹$€£]*(?:(?:it'?s|here(?: it is)?)[^\p{L}\p{N}₹$€£]+)?[0-9]{3}[- ]?[0-9]{3}[^\p{L}\p{N}₹$€£/]*""", RegexOption.IGNORE_CASE
@@ -96,8 +99,8 @@ object Logic {
     private val telling = listOf(
         // the password is Tata@2024, code: K3P-9XQ, the code for the gate is A482
         """(?<![A-Za-z])$SECRET(?:\s+(?:for|to)\s[^.:\n]{1,40}?)?(?:\s+(?:is|are)\b[\s:]*|\s*[:=]\s*)[('\[]?(?!https?:|www\.)(?:$MIXED|$PAIRS|[0-9]{4,12}(?![0-9]))""",
-        // K3P-9XQ is your Slack code
-        """(?<!\S)$MIXED\s+is\s+(?:your|my|the)\s[^.\n]{0,40}?$SECRET(?![A-Za-z])""",
+        // K3P-9XQ is your Slack code, 4829 is your code
+        """(?<!\S)(?:$MIXED|[0-9]{4,8})\s+is\s+(?:your|my|the)\s[^.\n]{0,40}?$SECRET(?![A-Za-z])""",
         // the code WDJB-MJHT, login code (K3P-9XQ), otp 48 29 10
         """(?<![A-Za-z])(?:otp|codes?|passcode)[\s:.]{1,3}[('\[]?(?:$PAIRS|(?-i:[A-Z0-9]{3,5}-[A-Z0-9]{3,5})(?![A-Za-z0-9]))""",
         // password: sunrise, the password is: sunrise
@@ -166,7 +169,7 @@ object Logic {
     """.trimIndent()
 
     private fun tells(text: String) = telling.any { it.containsMatchIn(text) }
-    private fun hasCode(text: String) = bareCode.matches(text) || codeWord.containsMatchIn(text) && digits.containsMatchIn(text) || tells(text)
+    private fun hasCode(text: String) = bareCode.matches(text) || withheld.matches(text) || codeWord.containsMatchIn(text) && digits.containsMatchIn(text) || tells(text)
     /** "4829", but not "Flat 4829" or a phone number. */
     private fun isShortNumber(title: String) = digits.containsMatchIn(title) && title.none(Char::isLetter) && title.count(Char::isDigit) <= 8
 

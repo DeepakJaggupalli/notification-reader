@@ -12,10 +12,14 @@ using Windows.UI.Notifications.Management;
 namespace NotificationReader;
 
 /// <summary>Something that came in.</summary>
-public sealed class Heard(DateTime time, Announcement what, string? why, bool missed)
+public sealed class Heard(DateTime time, Announcement what, string? why, bool missed, bool fromPhone = false)
 {
     public readonly DateTime Time = time;
     public readonly Announcement What = what;
+    /// <summary>Phone Link brought it from the phone.</summary>
+    public readonly bool FromPhone = fromPhone;
+    /// <summary>The same message also came the other way, from the phone or from an app on the laptop.</summary>
+    public bool CameTwice;
     /// <summary>Why it was not read aloud, or null when it was.</summary>
     public string? Why = why;
     /// <summary>The user does want to hear this one, but not at that moment.</summary>
@@ -29,13 +33,18 @@ public sealed class Reader : IDisposable
 {
     /// <param name="Title">The chat, the group or, in other apps, the first line.</param>
     /// <param name="Sender">Who wrote it in a group. Empty in a chat of two people.</param>
-    internal sealed record Note(uint Id, string App, string Title, string Sender, string Text, bool IsChat);
+    /// <param name="FromPhone">Phone Link brought it from an app on the phone.</param>
+    internal sealed record Note(uint Id, string App, string Title, string Sender, string Text, bool IsChat, bool FromPhone = false);
 
     const string Me = "Notification Reader";
 
     readonly Settings settings;
     readonly Speaker speaker;
     readonly Repeats repeats = new(TimeSpan.FromMinutes(10));
+    /// <summary>
+    /// Phone Link can show the same one a second time after a moment. Later it is a new one: when a company hides the text, every mail says "You have a new message".
+    /// </summary>
+    internal Repeats PhoneRepeats = new(TimeSpan.FromSeconds(10));
     /// <summary>
     /// Windows only reports changes to apps from its store, so this app has to look by itself. In between it watches for a sign of a change:
     /// WhatsApp keeps only the newest message of a chat, so the one before it can be gone a second later.
@@ -82,7 +91,12 @@ public sealed class Reader : IDisposable
         teamsTimer.Tick += async (_, _) => await LookAtTeams();
     }
 
-    public void Start() { timer.Start(); signTimer.Start(); teamsTimer.Start(); _ = Look(); }
+    public void Start()
+    {
+        timer.Start(); signTimer.Start(); teamsTimer.Start();
+        if (PhoneApps.Last() != null) _ = InstalledApps.Find(); // an app that is on both has one switch
+        _ = Look();
+    }
 
     void OnSession(object sender, SessionSwitchEventArgs e)
     {
@@ -108,11 +122,11 @@ public sealed class Reader : IDisposable
             {
                 Log.Write($"READY {all.Count} already there");
                 var remembered = false;
-                foreach (var n in all) if (Parse(n) is { } note) remembered |= Remember(note);
+                foreach (var note in await Parse(all)) remembered |= Remember(note);
                 if (remembered) { settings.Save(); Changed?.Invoke(); }
             }
             if (all != null) known = new(all.Select(n => n.Id));
-            var notes = fresh.Select(Parse).OfType<Note>().ToList();
+            var notes = await Parse(fresh);
             if (wasPaused != Paused) { wasPaused = Paused; Changed?.Invoke(); }
             Remind(notes);
             CatchUp();
@@ -155,28 +169,60 @@ public sealed class Reader : IDisposable
         Changed?.Invoke();
     }
 
-    void Arrived(Note note)
+    internal void Arrived(Note note)
     {
         var remembered = Remember(note);
-        if (!note.IsChat && repeats.Seen($"{note.App}|{note.Title}|{note.Text}", DateTime.UtcNow))
+        var shown = note.FromPhone ? PhoneRepeats : note.IsChat ? null : repeats;
+        if (shown?.Seen($"{note.App}|{note.Title}|{note.Sender}|{note.Text}", DateTime.UtcNow) == true)
         {
             Log.Write($"SKIP {note.App}: repeat");
             if (remembered) settings.Save();
+            Changed?.Invoke();
             return;
         }
         var what = Announce(note);
         var appOn = settings.Apps.IsOn(note.App);
-        var unwanted = appOn && settings.LeaveChats && note.IsChat ? "chat apps are left to your phone" : Unwanted(what);
+        var unwanted = appOn && settings.LeaveChats && (note.IsChat || note.FromPhone) ? "it is left to your phone" : Unwanted(what);
         var important = settings.IsImportant(note.App, note.Title) || HasMyWord(what);
         var why = unwanted ?? NotNow(important);
         what = what with { Important = important };
-        if (appOn) Add(new Heard(DateTime.Now, what, why, why != null && unwanted == null));
+        var heard = new Heard(DateTime.Now, what, why, why != null && unwanted == null, note.FromPhone);
+        if (appOn && unwanted == null && OtherWay(heard) is { } twin)
+        {
+            if (!twin.Missed || why != null)
+            {
+                twin.CameTwice = true;
+                Log.Write($"SKIP {note.App}: it also came from {twin.What.App}");
+                if (important && !twin.What.Important) RemindOf(note, twin.What with { Important = true }); // the chat has its star only here
+                if (remembered) settings.Save();
+                Changed?.Invoke(); // the window tells when the phone last sent something
+                return;
+            }
+            // It was too early for the first one, but this one may be read.
+            recent.Remove(twin);
+            heard.CameTwice = true;
+        }
+        if (appOn) Add(heard);
         Last = $"{note.App}, {DateTime.Now:t}: " + (why == null ? "read aloud" : "not read, because " + why);
         if (why == null) speaker.Say(what, settings); else Log.Write($"SKIP {note.App}: {why}");
-        if (important && unwanted == null && settings.Remind) reminders[(note.App, note.Title)] = (note.Id, DateTime.Now + RemindAfter, what);
+        if (important && unwanted == null) RemindOf(note, what);
         if (remembered) settings.Save();
         Changed?.Invoke();
     }
+
+    void RemindOf(Note note, Announcement what)
+    {
+        if (settings.Remind) reminders[(note.App, note.Title)] = (note.Id, DateTime.Now + RemindAfter, what);
+    }
+
+    /// <summary>
+    /// WhatsApp on the laptop and WhatsApp on the phone both bring the same message, a few seconds apart. It is the same one when the chat and
+    /// the words are the same and one came through the phone. Each message only stands for one other, so "ok" and "ok" are still two.
+    /// What is left to the phone was not read here, so then nothing counts as read.
+    /// </summary>
+    Heard? OtherWay(Heard now) => settings.LeaveChats ? null : recent.LastOrDefault(h =>
+        h.FromPhone != now.FromPhone && !h.CameTwice && now.Time - h.Time < TimeSpan.FromMinutes(5)
+        && Unwanted(h.What) == null && Logic.IsSameMessage(h.What, now.What));
 
     internal void Add(Heard h)
     {
@@ -196,13 +242,25 @@ public sealed class Reader : IDisposable
         try { all = await Drawer(); }
         catch (Exception e) { Log.Write("ERROR " + e.Message); return null; }
         if (all == null) return null;
-        var asked = new List<Announcement>();
-        foreach (var n in all.OrderBy(n => n.CreationTime))
-            if (Parse(n) is { } note && Announce(note) is var what && Unwanted(what) == null && (note.IsChat || !asked.Contains(what))) asked.Add(what);
+        var asked = Once(await Parse(all.OrderBy(n => n.CreationTime)));
         known?.UnionWith(all.Select(n => n.Id));
         Log.Write($"DRAWER {asked.Count}");
         ReadNow(asked);
         return asked.Count;
+    }
+
+    /// <summary>What the user wants to hear of these, and what came from the laptop and from the phone only once.</summary>
+    internal List<Announcement> Once(IEnumerable<Note> notes)
+    {
+        var asked = new List<Heard>();
+        foreach (var note in notes)
+        {
+            var what = Announce(note);
+            if (Unwanted(what) != null || !note.IsChat && asked.Any(h => h.What == what)) continue;
+            var other = asked.Find(h => h.FromPhone != note.FromPhone && !h.CameTwice && Logic.IsSameMessage(h.What, what));
+            if (other != null) other.CameTwice = true; else asked.Add(new Heard(DateTime.Now, what, null, false, note.FromPhone));
+        }
+        return asked.Select(h => h.What).ToList();
     }
 
     public void ReadMissed() => ReadNow(Missed.Select(h => h.What).ToList());
@@ -331,22 +389,34 @@ public sealed class Reader : IDisposable
         note.App, note.Title, note.Sender, note.Text, settings.NameOnly,
         settings.Otp && Logic.HidesCode(note.Title, note.Text, HasChatName(note.App, note.IsChat))) { IsChat = note.IsChat };
 
-    bool Remember(Note note) =>
-        settings.Remember(note.App, HasName(note.App, note.Title, note.Text, note.IsChat) && settings.Apps.IsOn(note.App) ? note.Title : "");
+    bool Remember(Note note)
+    {
+        var met = note.FromPhone && settings.Meet(note.App, onLaptop: InstalledApps.Names.Contains(note.App));
+        return settings.Remember(note.App, HasName(note.App, note.Title, note.Text, note.IsChat) && settings.Apps.IsOn(note.App) ? note.Title : "") || met;
+    }
 
     /// <summary>The title is only a name. Phone Link passes on notifications of every kind, so there it can be part of the message.</summary>
-    internal static bool HasChatName(string app, bool isChat) => isChat && app != "Phone Link";
+    internal static bool HasChatName(string app, bool isChat) => isChat && app != PhoneApps.Link;
 
     /// <summary>False when the title holds a code. That must not be shown or kept.</summary>
     internal static bool HasName(string app, string title, string text, bool isChat) => title.Length > 0 && (HasChatName(app, isChat) || !Logic.CodeInTitle(title, text));
 
-    static Note? Parse(UserNotification n)
+    /// <summary>Takes notifications apart. Those from the phone get the name of the app on the phone.</summary>
+    static async Task<List<Note>> Parse(IEnumerable<UserNotification> notifications)
     {
-        try { return Describe(n); }
+        var all = notifications.ToList();
+        var phone = all.Where(PhoneApps.Sent).Select(n => n.Id).ToList();
+        var names = phone.Count > 0 ? await PhoneApps.Names(phone) : new();
+        return all.Select(n => Parse(n, phone.Contains(n.Id), names.TryGetValue(n.Id, out var app) ? app : null)).OfType<Note>().ToList();
+    }
+
+    static Note? Parse(UserNotification n, bool fromPhone, string? phoneApp)
+    {
+        try { return Describe(n, fromPhone, phoneApp); }
         catch (Exception e) { Log.Write("SKIP unreadable: " + e.Message); return null; }
     }
 
-    static Note? Describe(UserNotification n)
+    static Note? Describe(UserNotification n, bool fromPhone, string? phoneApp)
     {
         string app = "", id = "";
         // Windows cannot name some older desktop programs.
@@ -358,6 +428,7 @@ public sealed class Reader : IDisposable
             .Select(b => b.GetTextElements().Select(t => (t.Text ?? "").Trim()).Where(t => t.Length > 0).ToList())
             .FirstOrDefault(t => t.Count > 0);
         if (texts == null) return null;
+        if (fromPhone && PhoneApps.Which(phoneApp, texts) is { } sender) return FromPhone(n.Id, sender, texts);
         app = app.Trim();
         // In a group, Telegram writes the group, the sender and the message.
         if (texts.Count == 3 && app.StartsWith("Telegram", StringComparison.OrdinalIgnoreCase))
@@ -368,10 +439,24 @@ public sealed class Reader : IDisposable
             : new Note(n.Id, app, Logic.ChatName(Logic.Plain(title)), "", Logic.Plain(text), IsChat: false);
     }
 
+    /// <summary>Phone Link writes the app, the title and the text. Sometimes it leaves out the app.</summary>
+    internal static Note? FromPhone(uint id, string app, List<string> texts)
+    {
+        if (texts.Count > 1 && Logic.Plain(texts[0]).Equals(app, StringComparison.OrdinalIgnoreCase)) texts = texts.Skip(1).ToList();
+        var title = texts.Count > 1 ? Logic.Plain(texts[0]) : "";
+        var text = string.Join(". ", texts.Skip(texts.Count > 1 ? 1 : 0));
+        if (!Logic.IsChatApp(app) || Logic.CodeWithTitle(title, text)) return new Note(id, app, Logic.ChatName(title), "", Logic.Plain(text), IsChat: false, FromPhone: true);
+        if (Logic.IsNoMessage(app, title, text)) return null;
+        var (group, who) = Logic.FromTitle(title);
+        return who.Length > 0 ? new Note(id, app, group, who, Logic.Plain(text), IsChat: true, FromPhone: true) : Message(id, app, title, text) with { FromPhone = true };
+    }
+
     static Note Message(uint id, string app, string title, string text, bool isGroup = false)
     {
         var chat = Logic.ChatName(Logic.Plain(title));
         var (sender, message) = Logic.FromGroup(text, isGroup || chat.Length > 0 && Logic.Plain(text).StartsWith(chat + ":", StringComparison.Ordinal));
+        // "Login code: 4829" under "Login code" is no person. Without its start, nobody would know that it is a code.
+        if (sender == chat && Logic.HidesCode("", text, isChat: true) && !Logic.HidesCode("", message, isChat: true)) message = Logic.Plain(text);
         // WhatsApp also writes the name before the message when the person is not in the contacts. That is not a group.
         return new Note(id, app, chat, sender == chat ? "" : sender, message, IsChat: true);
     }

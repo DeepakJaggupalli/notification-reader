@@ -7,22 +7,28 @@ using Microsoft.Win32;
 
 namespace NotificationReader;
 
-/// <summary>The apps in the start menu. Windows uses the same names for their notifications.</summary>
+/// <summary>The apps in the start menu and the apps on a linked phone. Windows uses the same names for their notifications.</summary>
 static class InstalledApps
 {
     const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     static readonly Regex NotAnApp = new(@"^https?:|\.(txt|chm|html?|url|pdf|rtf|md|msc|bat|cmd)$", NoCase);
     static readonly Regex Extra = new(@"\b(uninstall|readme|release notes|documentation|manuals?|help|faqs?|website)\b", NoCase);
 
-    /// <summary>The name of every app, and whether it has sent a notification on this laptop before.</summary>
-    public static Task<Dictionary<string, bool>> Find()
+    /// <summary>The names of the laptop's apps. Empty until they were looked up.</summary>
+    public static ICollection<string> Names { get; private set; } = Array.Empty<string>();
+
+    /// <summary>The name of every app on the laptop, and whether it has sent a notification before, and the names of the phone's apps.</summary>
+    public static Task<(Dictionary<string, bool> Laptop, List<string> Phone)> Find()
     {
-        var done = new TaskCompletionSource<Dictionary<string, bool>>();
+        var done = new TaskCompletionSource<(Dictionary<string, bool>, List<string>)>();
         // Windows only gives this list to a thread of this kind.
         var thread = new Thread(() =>
         {
-            try { done.SetResult(Read()); }
-            catch (Exception e) { Log.Write("APPS " + e.Message); done.SetResult(new()); }
+            Dictionary<string, bool> apps = new();
+            List<string> phone = new();
+            try { phone = PhoneApps.All(); apps = Read(); Names = apps.Keys; }
+            catch (Exception e) { Log.Write("APPS " + e.Message); }
+            done.SetResult((apps, phone));
         }) { IsBackground = true, Name = "Apps" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();

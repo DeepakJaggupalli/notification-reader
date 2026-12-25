@@ -109,6 +109,97 @@ public class LogicTests
     [InlineData("https://a.b/c", true, "", "https://a.b/c")]
     public void Groups(string text, bool isGroup, string sender, string message) => Assert.Equal((sender, message), Logic.FromGroup(text, isGroup));
 
+    /// <summary>Android writes the group and the sender above the message.</summary>
+    [Theory]
+    [InlineData("Family: Ravi Kumar", "Family", "Ravi Kumar")]
+    [InlineData("Family (3 messages): Ravi", "Family", "Ravi")]
+    [InlineData("Project: Phase 2: Ravi", "Project: Phase 2", "Ravi")]
+    [InlineData("Ravi Kumar", "Ravi Kumar", "")]
+    [InlineData("Ravi (2 messages)", "Ravi", "")]
+    [InlineData("Stand-up 10:30", "Stand-up 10:30", "")]
+    [InlineData("", "", "")]
+    public void GroupsOfAPhone(string title, string chat, string sender) => Assert.Equal((chat, sender), Logic.FromTitle(title));
+
+    /// <summary>Above the message of a chat app is a name, also when a group is called "Code review". "Your login code" is no name.</summary>
+    [Theory]
+    [InlineData("Your login code", "4829. Do not share it", true)]
+    [InlineData("Your login code", "Enter 4829 to continue", true)]
+    [InlineData("Login code", "K3P-9XQ", true)]
+    [InlineData("Login code: 4829", "Tap to copy", true)]
+    [InlineData("Login code: K3P-9XQ", "Tap to copy", true)]
+    [InlineData("Your code is 482910", "Tap to copy", true)]
+    [InlineData("Your code is 2024", "Tap to copy", true)]
+    [InlineData("Your login code 2024", "Tap to copy", true)]
+    [InlineData("482910 is your code: tap to copy", "", true)]
+    [InlineData("Instagram: Your login code", "4829", true)]
+    [InlineData("Slack: 482910 is your login code", "Tap to copy", true)]
+    [InlineData("Slack: Confirmation code", "ABC-XYZ", true)]
+    [InlineData("आपका कोड: 482910 है", "Tap to copy", true)]
+    [InlineData("Verification: 482910", "Tap to copy", true)]
+    [InlineData("482910 to log in", "Tap to copy", true)]
+    [InlineData("4829", "is your code for the lift", true)]
+    [InlineData("Code review: Ravi", "PR 4821 is ready for you", false)]
+    [InlineData("Code review: +91 98765 43210", "good morning", false)]
+    [InlineData("Pin group: Ravi", "I paid 1500 for the tickets", false)]
+    [InlineData("Dress code 2024: Ravi", "good morning", false)]
+    [InlineData("Pin code 500081: Ravi", "good morning", false)]
+    [InlineData("Wifi password: Ravi", "good morning", false)]
+    [InlineData("Code Club 2024", "good morning", false)]
+    [InlineData("Batch 2024: Ravi", "password: sunrise", false)]
+    [InlineData("57575", "Use code SAVE for 20% off your next order", false)]
+    [InlineData("575757", "Your parcel arrives today", false)]
+    [InlineData("Code review: ravi_92", "good morning", false)]
+    [InlineData("Ravi", "my OTP is 482910", false)]
+    [InlineData("विपिन", "I will send 1500 today", false)]
+    public void ATitleThatIsNoName(string title, string text, bool code) => Assert.Equal(code, Logic.CodeWithTitle(title, text));
+
+    [Theory]
+    [InlineData("WhatsApp Business", "5 messages from 3 chats", true)]
+    [InlineData("WhatsApp Business", "2 new messages", true)]
+    [InlineData("", "Checking for new messages…", true)]
+    [InlineData("Ravi", "2 new messages", false)] // somebody can write this
+    [InlineData("WhatsApp Business", "Your backup could not be finished", false)]
+    public void WhatAChatAppSaysAboutItself(string title, string text, bool noMessage) => Assert.Equal(noMessage, Logic.IsNoMessage("WhatsApp Business", title, text));
+
+    [Theory]
+    [InlineData("Family", "Ravi", "dinner is ready", "Family", "Ravi", "dinner is ready", true)]
+    [InlineData("Family", "Ravi", "dinner is ready!", "Family", "", "Ravi: dinner  is ready", true)]
+    [InlineData("Family \U0001F3E0", "Ravi", "ok", "Family", "Ravi", "ok", true)]
+    [InlineData("Family", "Ravi", "ok", "Family", "Ravi", "okay", false)]
+    [InlineData("Family", "Ravi", "ok", "Office", "Ravi", "ok", false)]
+    [InlineData("Ravi", "", "\U0001F44D", "Ravi", "", "\U0001F44D", true)]
+    [InlineData("Ravi", "", "\U0001F44D", "Ravi", "", "\u2764\uFE0F", false)]
+    [InlineData("Ravi", "", "\U0001F44D", "Ravi", "", "ok", false)]
+    [InlineData("Ravi", "", "are you coming to the office today or do you want to work from home like last week", "Ravi", "", "are you coming to the office today or do you want to work from home like…", true)]
+    [InlineData("Ravi", "", "are you coming", "Ravi", "", "are you coming to the office today", false)]
+    [InlineData("Weekly plan", "Ravi Kumar", "are you coming to the meeting?", "Ravi Kumar in Weekly plan", "", "are you coming to the meeting?", true)]
+    [InlineData("Weekly plan", "Ravi Kumar", "are you coming to the meeting?", "Weekly plan", "", "Ravi Kumar: are you coming to the meeting?", true)]
+    [InlineData("Family", "Ravi", "ok", "Ravi", "", "ok", false)] // in the group and to you alone
+    [InlineData("Family", "Ravi", "please bring the papers", "Office", "Sita", "please bring the papers", false)]
+    [InlineData("Family", "Ravi", "Happy birthday Sita", "Family", "Anil", "Happy birthday Sita", false)] // two people
+    [InlineData("Family", "Ravi", "Happy birthday Sita", "Family", "Ravi Kumar", "Happy birthday Sita", true)]
+    [InlineData("Sri Venkateswara Nilayam Residents Association", "Ravi", "yes", "Sri Venkateswara Nilayam Residents Association", "Ravi", "yes but only after 8", false)]
+    [InlineData("Ravi", "", "\u0906\u091C", "Ravi", "", "\u0906\u091C\u093E", false)] // "today" and "come"
+    [InlineData("Ravi", "", "\u0C26\u0C42\u0C30\u0C02", "Ravi", "", "\u0C26\u0C3E\u0C30\u0C3F", false)] // "far" and "way"
+    [InlineData("Ravi Kumar", "", "Budget. The new numbers for March are in the file", "Ravi Kumar", "", "Budget The new numbers for March are in the file, please have a look", true)]
+    public void TheSameMessageFromBoth(string chat1, string sender1, string text1, string chat2, string sender2, string text2, bool same)
+    {
+        Announcement laptop = new("WhatsApp", chat1, sender1, text1) { IsChat = true }, phone = new("WhatsApp Business", chat2, sender2, text2) { IsChat = true };
+        Assert.Equal(same, Logic.IsSameMessage(laptop, phone));
+        Assert.Equal(same, Logic.IsSameMessage(phone, laptop));
+    }
+
+    [Theory]
+    [InlineData("WhatsApp", "WhatsApp Business", true)]
+    [InlineData("Microsoft Teams", "Teams", true)]
+    [InlineData("Telegram Desktop", "Telegram X", true)]
+    [InlineData("Google Chrome", "WhatsApp Business", true)] // the website of WhatsApp
+    [InlineData("WhatsApp", "Phone Link", true)] // Windows did not say which app
+    [InlineData("Microsoft Teams", "WhatsApp Business", false)]
+    [InlineData("WhatsApp", "Messages", false)]
+    public void TheSameWordsInAnotherApp(string laptop, string phone, bool same) =>
+        Assert.Equal(same, Logic.IsSameMessage(new(laptop, "Ravi", "", "hi"), new(phone, "Ravi", "", "hi")));
+
     [Fact]
     public void Rules()
     {

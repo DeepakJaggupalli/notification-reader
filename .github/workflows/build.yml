@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        android: [29, 34, 36] # the oldest supported, a common one and a new one
+        android: [29, 34, 36, '37.2'] # Android 10, the oldest supported, to Android 17, the newest
         part: [reading, calls, screens, release]
     steps:
       - uses: actions/checkout@v4

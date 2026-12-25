@@ -2,17 +2,19 @@ Reads your notifications out loud on your phone and laptop.
 
 **New in this version**
 
-- Quick messages in one WhatsApp chat are all read. Before, the laptop missed some of them.
-- When a call starts, or when you pause it or lock the laptop, the voice stops at once. What it did not say to the end is under Recent, and it can be read afterwards.
-- Hides many more kinds of codes and passwords.
-- An English message with a few words in another language is read. Before, you only heard "message in Telugu", for example.
-- Updating the laptop app is easy now: open the new file, and it takes the place of the old one.
-- Recent on the laptop: the dots beside a message let you switch its chat or its app off, or make it important
-- Ctrl + Alt + L can say the last message again (laptop, under Voice)
-- Laptop: reminders also work for Teams, group chats of Telegram can be skipped, and nothing is read while the sound is off
+- Hear your phone on the laptop, without this app on the phone: connect it with Microsoft's Phone Link, and choose WhatsApp Business, Teams or any other app on your phone one by one. Before, all of them were only "Phone Link". Your choice for Phone Link is kept for each of them. An app that is also on the laptop, such as WhatsApp, has one switch for both.
+- A message that comes from the phone and from an app on the laptop is read once.
+- The steps are in the laptop app under **Phone and laptop**.
+- When Android hides a message because it holds a code, you hear "a code, not read aloud". The phone has to be set to English for that.
+- Groups with a word such as "code" in their name, and names such as विपिन, are no longer taken for a code.
 
 **Also in 1.2**
 
+- Quick messages in one WhatsApp chat are all read (laptop)
+- When a call starts, or when you pause it or lock the laptop, the voice stops at once. The rest is under Recent and can be read afterwards.
+- Hides many kinds of codes and passwords
+- Updating the laptop app is easy: open the new file, and it takes the place of the old one
+- Ctrl + Alt + L can say the last message again (laptop, under Voice)
 - Choose from all installed apps, and type the names of the chats, groups or people you want to hear (laptop)
 - Reads the pop-ups of Microsoft Teams (laptop)
 - Says who is calling, for phone calls and for calls in apps such as WhatsApp (phone)

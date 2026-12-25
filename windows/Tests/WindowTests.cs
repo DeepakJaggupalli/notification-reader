@@ -46,7 +46,9 @@ public class WindowTests
         reader.Add(new Heard(DateTime.Today.AddHours(10), new Announcement("Phone Link", "Your code is 482910", "", "Tap to copy", Hidden: true) { IsChat = true }, null, false));
         reader.Add(new Heard(DateTime.Today.AddHours(11), new Announcement("Telegram", "Sita", "", string.Join(" ", new string[40]).Replace(" ", "are you coming tomorrow ")) { IsChat = true }, "the laptop was locked", true));
         var window = new MainWindow(settings, speaker, reader) { ShowInTaskbar = false };
-        window.FindApps = () => Task.FromResult(new Dictionary<string, bool> { ["WhatsApp"] = true, ["Telegram"] = true, ["Calculator"] = false, ["Spotify"] = false, ["Notepad"] = false });
+        window.FindApps = () => Task.FromResult((
+            new Dictionary<string, bool> { ["WhatsApp"] = true, ["Telegram"] = true, ["Calculator"] = false, ["Spotify"] = false, ["Notepad"] = false },
+            new List<string> { "WhatsApp Business", "Swiggy", "Telegram" }));
         window.Open();
         foreach (var dark in new[] { false, true })
         {
@@ -87,6 +89,12 @@ public class WindowTests
         Click(window, "Choose chats in WhatsApp");
         Save(window, "windows-only-chats");
         Find<TextBox>(window, "Find an app").Text = "";
+        Save(window, "windows-only-more");
+        Click(window, "Show 2 apps on your phone"); // Telegram is on both, and it is among the user's apps already
+        Find<CheckBox>(window, "WhatsApp Business").IsChecked = true;
+        Assert.True(settings.Apps.IsOn("WhatsApp Business"));
+        Find<CheckBox>(window, "Swiggy").BringIntoView();
+        Save(window, "windows-only-phone");
         Click(window, "Show 3 more apps");
         Find<CheckBox>(window, "Spotify").IsChecked = true;
         Assert.True(settings.Apps.IsOn("Spotify"));

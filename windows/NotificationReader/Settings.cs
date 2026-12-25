@@ -30,6 +30,8 @@ public sealed class Settings
     public string Voice = "";
     /// <summary>Apps and chats that have sent something, the newest chat at the end. Only used to show choices.</summary>
     public Dictionary<string, List<string>> Seen = new();
+    /// <summary>The apps on the phone that were here before. Only a new one starts with the choice for "Phone Link".</summary>
+    public List<string> Met = new();
 
     string? path;
 
@@ -73,6 +75,23 @@ public sealed class Settings
         // The one that was quiet for the longest time makes room, but not one the user chose or switched off.
         if (chats.Count > 300 && chats.FindIndex(c => !HasChoice(app, c)) is >= 0 and var old) chats.RemoveAt(old);
         return changed || isNew;
+    }
+
+    /// <summary>
+    /// A new app on the phone starts with the choice for "Phone Link", which stood for all of them before they had their own switches.
+    /// When the laptop has an app of that name, there is one switch for both, and it stays as it is. True when the app was new.
+    /// </summary>
+    public bool Meet(string phoneApp, bool onLaptop = false)
+    {
+        if (Met.Contains(phoneApp)) return false;
+        if (Met.Count >= 300) Met.RemoveAt(0);
+        Met.Add(phoneApp);
+        if (onLaptop || Seen.ContainsKey(phoneApp) || Apps.On.Contains(phoneApp) || Apps.Off.Contains(phoneApp)) return true;
+        // For both ways of reading: every app, and only those that are switched on. The name of the app used to be the chat.
+        var wanted = ChatOn(PhoneApps.Link, phoneApp);
+        if (!wanted || Apps.Off.Contains(PhoneApps.Link)) Apps.Off.Add(phoneApp);
+        if (wanted && Apps.On.Contains(PhoneApps.Link)) Apps.On.Add(phoneApp);
+        return true;
     }
 
     bool HasChoice(string app, string chat) => IsImportant(app, chat) || Chats.TryGetValue(app, out var r) && (r.On.Contains(chat) || r.Off.Contains(chat));
@@ -157,6 +176,7 @@ public sealed class Settings
                 ["quietMic"] = QuietMic, ["quietUsing"] = QuietUsing, ["readKey"] = ReadKey, ["lastKey"] = LastKey, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice,
             };
             o["seen"] = Seen.ToDictionary(p => p.Key, p => (object)p.Value.ToArray());
+            o["met"] = Met.ToArray();
         }
         return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(o);
     }
@@ -187,6 +207,7 @@ public sealed class Settings
         ReadKey = Flag(l, "readKey", false); LastKey = Flag(l, "lastKey", false); TrayHintShown = Flag(l, "trayHintShown", false);
         Voice = Get(l, "voice") as string ?? "";
         Seen = Map(Get(o, "seen")).ToDictionary(p => p.Key, p => Names(p.Value).ToList());
+        Met = Names(Get(o, "met")).ToList();
         // Earlier versions also kept first lines that hold a code.
         foreach (var p in Seen.Where(p => !Reader.HasChatName(p.Key, Logic.IsChatApp(p.Key)))) p.Value.RemoveAll(name => Logic.CodeInTitle(name, ""));
     }

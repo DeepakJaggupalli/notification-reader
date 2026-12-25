@@ -77,7 +77,7 @@ public static class Device
 
     /// <summary>
     /// When Windows last wrote to the file where it keeps the notifications: a quick sign that one came or went.
-    /// The file itself is never opened. Where it is missing, the time always stays the same.
+    /// The file itself is not opened for this. Where it is missing, the time always stays the same.
     /// </summary>
     public static DateTime NotificationsChanged()
     {

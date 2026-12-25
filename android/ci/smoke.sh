@@ -277,4 +277,7 @@ echo "=== $3"
 [ "$3" = release ] || test_build "$1"
 "$3" "$2"
 [ -z "$(crashes)" ] || fail "the app crashed"
+# Android 17 silences sound in the background and does not tell the app. Only Android's own list shows it. Android 16 only writes what it "would" do.
+! adb shell dumpsys audio | grep -E "AudioHardening (background playback muted|focus request for req [0-9]+ ignored) for ($PKG|com.google.android.tts)" || fail "Android silenced the voice"
+ok "Android lets the voice be heard"
 echo "ALL PHONE CHECKS PASSED: $3"

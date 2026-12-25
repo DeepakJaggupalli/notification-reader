@@ -11,6 +11,8 @@
     {"title": "Ravi", "text": "OTP 482910", "code": false}
   ],
   "codes": [
+    {"title": "Bank", "text": "Sensitive notification content hidden", "chat": true, "hidden": true},
+    {"title": "", "text": "Is the sensitive notification content hidden now?", "chat": false, "hidden": false},
     {"title": "", "text": "Your OTP is 482910. Do not share it", "chat": false, "hidden": true},
     {"title": "", "text": "G-482910 is your verification code", "chat": false, "hidden": true},
     {"title": "", "text": "WhatsApp code 123-456", "chat": false, "hidden": true},
@@ -20,6 +22,12 @@
     {"title": "Ravi", "text": "482910", "chat": true, "hidden": true},
     {"title": "Ravi", "text": "मेरा ओटीपी 482910 है", "chat": true, "hidden": true},
     {"title": "Ravi", "text": "నా ఓటీపీ 482910", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "आपका पिन 4829 है", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "पासकोड: 4829", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "अपना एमपिन 4829 किसी को न बताएं", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "लॉगिन करण्यासाठी 4829 या कोडचा वापर करा", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "विपिन 1500 रुपये लाया", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "कोझिकोड की ट्रेन 1630 बजे है", "chat": true, "hidden": false},
     {"title": "Bank", "text": "Use 482910 to verify your login. Do not share this with anyone.", "chat": true, "hidden": true},
     {"title": "Ravi", "text": "its 482910 👍", "chat": true, "hidden": true},
     {"title": "Ravi", "text": "otp 48 29 10", "chat": true, "hidden": true},

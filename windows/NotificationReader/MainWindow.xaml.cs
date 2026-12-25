@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         UseTheme(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0);
         BuildMain();
         reader.Changed += Refresh;
+        Activated += (_, _) => ShowPhone();
         speaker.VoiceChanged += problem => Dispatcher.BeginInvoke(new Action(() => { voiceProblem = problem; Refresh(); }));
         SystemEvents.UserPreferenceChanged += (_, e) =>
         {
@@ -102,7 +103,7 @@ public partial class MainWindow : Window
             ("What you hear", "Codes, long messages, reminders and your own words"),
             ("Quiet times", "Do not disturb, calls, the lock screen and quiet hours"),
             ("Voice", "Choose the voice, its speed, its volume and shortcut keys"),
-            ("Phone and laptop", "Use the same choices on both, and hear nothing twice"),
+            ("Phone and laptop", "Hear your phone here, and use the same choices on both"),
             ("Start and updates", "Start with Windows, and new versions"),
         }) Row(pages, title, about, () => ShowPage(title));
 
@@ -128,6 +129,7 @@ public partial class MainWindow : Window
             : settings.Apps.Off.Count == 0 ? "Every app is read"
             : "Not read: " + string.Join(", ", settings.Apps.Off);
         if (SubPage.Visibility == Visibility.Visible && SubTitle.Text == "Recent") DrawPage();
+        ShowPhone();
     }
 
     // ---- the pages behind it
@@ -140,6 +142,7 @@ public partial class MainWindow : Window
         SubScroll.ScrollToTop();
         MainPage.Visibility = Visibility.Collapsed;
         SubPage.Visibility = Visibility.Visible;
+        ShowPhone();
     }
 
     void DrawPage()
@@ -242,18 +245,21 @@ public partial class MainWindow : Window
 
     /// <summary>The installed apps, and whether each one has sent something before. Empty until Windows has listed them.</summary>
     Dictionary<string, bool> installed = new();
+    /// <summary>The apps of a phone that is linked to the laptop, or was before.</summary>
+    List<string> onPhone = new();
     StackPanel appList = null!;
     string find = "";
-    bool showAll;
-    internal Func<Task<Dictionary<string, bool>>> FindApps = InstalledApps.Find;
+    bool showAll, showPhone;
+    internal Func<Task<(Dictionary<string, bool> Laptop, List<string> Phone)>> FindApps = InstalledApps.Find;
 
     async void LoadApps()
     {
-        (find, showAll) = ("", false);
-        var found = await FindApps();
-        var isNew = !new HashSet<string>(found.Keys).SetEquals(installed.Keys);
-        installed = found;
+        (find, showAll, showPhone) = ("", false, false);
+        var (found, phone) = await FindApps();
+        var isNew = !new HashSet<string>(found.Keys).SetEquals(installed.Keys) || !new HashSet<string>(phone).SetEquals(onPhone);
+        (installed, onPhone) = (found, phone);
         foreach (var app in found.Where(a => a.Value)) isNew |= settings.Remember(app.Key, "");
+        foreach (var app in phone) isNew |= settings.Meet(app, onLaptop: found.ContainsKey(app));
         if (!isNew) return;
         settings.Save();
         if (SubPage.Visibility == Visibility.Visible && SubTitle.Text == "Apps and chats") FillApps();
@@ -265,7 +271,7 @@ public partial class MainWindow : Window
         Toggle(top, "Read every app",
             settings.Apps.Default ? "Switch off the apps you do not want." : "Only the apps you switch on are read.",
             settings.Apps.Default, v => { settings.Apps.Default = v; DrawPage(); });
-        Toggle(top, "Skip group chats", "In WhatsApp, Teams and Telegram. Still read: groups with a star, groups you chose while \"Read every chat\" is off, and messages with one of your words.",
+        Toggle(top, "Skip group chats", "In WhatsApp, Teams, Telegram and the chat apps on your phone. Still read: groups with a star, groups you chose while \"Read every chat\" is off, and messages with one of your words.",
             settings.SkipGroups, v => { settings.SkipGroups = v; FillApps(); });
         var box = Box("Find an app", find);
         box.TextChanged += (_, _) => { find = box.Text; FillApps(); };
@@ -290,11 +296,17 @@ public partial class MainWindow : Window
         // Apps that sent something, and apps the user switched on or off.
         var known = settings.Seen.Keys.Union(settings.Apps.On).Union(settings.Apps.Off).ToList();
         var yours = Found(known).OrderBy(a => !settings.Apps.IsOn(a)).ToList();
-        var others = Found(installed.Keys.Except(known));
+        var phone = Found(onPhone.Except(known));
+        var others = Found(installed.Keys.Except(known).Except(onPhone));
+        void More(string title, List<string> names, bool show, string button, Action open)
+        {
+            if (looking || show) Section(title, names);
+            else if (names.Count > 0) Action(appList, button, false, () => { open(); FillApps(); }).Margin = new Thickness(0, 12, 0, 0);
+        }
         Section("Your apps", yours);
-        if (looking || showAll) Section("Other apps on this laptop", others);
-        else if (others.Count > 0) Action(appList, $"Show {others.Count} more apps", false, () => { showAll = true; FillApps(); }).Margin = new Thickness(0, 12, 0, 0);
-        if (yours.Count + others.Count == 0)
+        More("Apps on your phone", phone, showPhone, $"Show {phone.Count} {(phone.Count == 1 ? "app" : "apps")} on your phone", () => showPhone = true);
+        More("Other apps on this laptop", others, showAll, $"Show {others.Count} more apps", () => showAll = true);
+        if (yours.Count + phone.Count + others.Count == 0)
             Note(appList, looking ? "No app has this name." : "No apps yet. An app appears here after its first notification.");
     }
 
@@ -312,7 +324,10 @@ public partial class MainWindow : Window
             more.Content = Words($"{(show ? "Hide" : "Choose")} {kinds}");
             AutomationProperties.SetName(more, $"{(show ? "Hide" : "Choose")} {kinds} in {app}");
         }
-        Toggle(card, app, Logic.IsBrowser(app) ? "Also the websites that send notifications through it." : null, settings.Apps.IsOn(app), v =>
+        var about = Logic.IsBrowser(app) ? "Also the websites that send notifications through it."
+            : app == PhoneApps.Link ? "Only what Phone Link says itself. Each app on your phone has its own switch, and a new one starts with this choice."
+            : !onPhone.Contains(app) ? null : installed.ContainsKey(app) ? "On this laptop and on your phone." : "On your phone.";
+        Toggle(card, app, about, settings.Apps.IsOn(app), v =>
         {
             settings.Apps.Set(app, v);
             more.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
@@ -354,7 +369,7 @@ public partial class MainWindow : Window
             return;
         }
         Note(list, (rule.Default ? "" : "Or choose from this list. ") + "Give important ones a star. They are read even in quiet times.");
-        if (rule.Default && settings.SkipGroups && (app == "WhatsApp" || app == TeamsPopups.App || app.StartsWith("Telegram", StringComparison.OrdinalIgnoreCase)))
+        if (rule.Default && settings.SkipGroups && (app == "WhatsApp" || app == TeamsPopups.App || app.StartsWith("Telegram", StringComparison.OrdinalIgnoreCase) || onPhone.Contains(app) && Logic.IsChatApp(app)))
             Note(list, "Group chats are skipped now, even when their switch is on here. Give a group a star to hear it.");
         foreach (var chat in seen.OrderBy(c => c, StringComparer.CurrentCultureIgnoreCase).ToList())
         {
@@ -427,10 +442,29 @@ public partial class MainWindow : Window
         Toggle(keys, "Ctrl + Alt + R reads my notifications now", "Leave this off if another program uses these keys.", settings.ReadKey, v => settings.ReadKey = v);
     }
 
+    TextBlock? phoneSign;
+
+    /// <summary>When the phone last sent something. The user looks here to see whether the connection works.</summary>
+    void ShowPhone()
+    {
+        if (phoneSign == null || SubPage.Visibility != Visibility.Visible || SubTitle.Text != "Phone and laptop") return;
+        phoneSign.Text = PhoneApps.Last() is { } time ? $"Your phone last sent something on {time:d MMMM yyyy} at {time:t}." : "No phone has sent anything to this laptop yet.";
+    }
+
     void BuildPhoneAndLaptop()
     {
-        var both = Card(Sub);
-        Toggle(both, "My phone reads chat apps", "Turn this on while WhatsApp, Telegram and similar apps are read by your phone, so nothing is read twice.", settings.LeaveChats, v => settings.LeaveChats = v);
+        var phone = Card(Sub, "Hear your phone on this laptop");
+        Note(phone, "Microsoft's Phone Link shows the notifications of an Android phone here, and this app reads them aloud. The phone itself does not need this app.");
+        Note(phone, "1. Open Phone Link, choose Android and connect your phone.");
+        Note(phone, "2. In Phone Link, go to Settings, Features, Notifications and switch them on. Choose View apps and set each app you want to hear to Feed and Banner.");
+        Note(phone, "3. In this app, open Apps and chats and switch on the same apps. A message that also comes from an app on the laptop is read only once.");
+        Note(phone, "An app appears in both lists after its first notification, so let someone send you a message first.");
+        Pair(phone, Button("Open Phone Link", true, OpenPhoneLink), Button("Apps and chats", false, () => ShowPage("Apps and chats")));
+        phoneSign = Note(phone, "");
+        Note(phone, "If a company manages the phone, its IT admin decides whether this is allowed.");
+
+        var both = Card(Sub, "When this app is also on the phone");
+        Toggle(both, "My phone reads chat apps", "Turn this on while WhatsApp, Telegram and similar apps are read by your phone, so nothing is read twice. Then this laptop also leaves out what comes through Phone Link.", settings.LeaveChats, v => settings.LeaveChats = v);
         Note(both, "Copy your choices to the phone app, or bring them from it.");
         Pair(both, Button("Save settings", false, SaveFile), Button("Load settings", false, LoadFile));
     }
@@ -442,6 +476,12 @@ public partial class MainWindow : Window
         Note(updates, $"You have version {GetType().Assembly.GetName().Version.ToString(3)}.");
         Action(updates, "Look for updates", false, () => Browse("https://github.com/DeepakJaggupalli/notification-reader/releases/latest"));
         Note(updates, "This opens your browser. Download NotificationReader.exe there and open it. It offers to take the place of this version, and your choices stay. The app itself never uses the internet.");
+    }
+
+    void OpenPhoneLink()
+    {
+        try { Browse("ms-phone:"); }
+        catch (Exception e) when (e is Win32Exception or FileNotFoundException) { Say("Phone Link is not on this laptop. You can get it from the Microsoft Store."); }
     }
 
     static void Browse(string address) => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });

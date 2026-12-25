@@ -126,6 +126,42 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void ANewAppOnThePhoneStartsLikePhoneLink()
+    {
+        var s = Settings.Load(At("t.json"));
+        Assert.True(s.Meet("Gmail")); // no choice for Phone Link, so it is like any other new app
+        Assert.Empty(s.Seen);
+        s.ChatRule("Phone Link").Set("Teams", false); // the name of the app used to be the first line, so it was in the list of chats
+        Assert.True(s.Meet("Teams") && !s.Apps.IsOn("Teams") && s.Apps.IsOn("Gmail"));
+        s.Remember("WhatsApp", "Ravi");
+        s.Apps.Set("Phone Link", false);
+        s.Save();
+
+        s = Settings.Load(At("t.json"));
+        Assert.False(s.Meet("Gmail") || !s.Apps.IsOn("Gmail")); // it was here before Phone Link was switched off
+        foreach (var app in new[] { "WhatsApp", "Slack" }) // one switch for the app on the laptop and the one on the phone
+            Assert.True(s.Meet(app, onLaptop: app == "Slack") && s.Apps.IsOn(app), app);
+        Assert.True(s.Meet("Swiggy") && !s.Apps.IsOn("Swiggy"));
+        for (var i = 0; i < 400; i++) s.Meet($"app {i}");
+        Assert.Equal(300, s.Met.Count);
+
+        // The choice counts both ways: when every app is read, and when only the chosen ones are.
+        s = new Settings();
+        s.Apps.Set("Phone Link", false);
+        s.Apps.Default = false;
+        Assert.True(s.Meet("Zomato"));
+        s.Apps.Default = true;
+        Assert.False(s.Apps.IsOn("Zomato"));
+
+        s = new Settings();
+        s.Apps.Default = false;
+        s.Apps.Set("Phone Link", true);
+        Assert.True(s.Meet("WhatsApp Business") && s.Apps.IsOn("WhatsApp Business"));
+        s.Apps.Set("WhatsApp Business", false);
+        Assert.False(s.Meet("WhatsApp Business") || s.Apps.IsOn("WhatsApp Business")); // the user's own choice stays
+    }
+
+    [Fact]
     public void StarsAreReplacedLikeTheSwitches()
     {
         var s = Settings.Load(At("q.json"));

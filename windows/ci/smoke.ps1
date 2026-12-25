@@ -1,7 +1,7 @@
 # Runs the real app from an empty folder, posts real Windows notifications and checks what it does with them.
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
 # -Denied is for a computer that does not let apps see notifications: the app must then say so.
-# -TestComputer also sends notifications as other apps, switches Do not disturb on and off in Windows, pretends that the microphone is in use
+# -TestComputer also sends notifications as other apps and as a linked phone, switches Do not disturb on and off in Windows, pretends that the microphone is in use
 # and presses keys or, together with -Denied, really locks the screen.
 # -FakeTeams is the stand-in for Microsoft Teams. Without it, pop-ups of Teams are left alone.
 # -Part reading or -Part window runs only one half, so that both can run at the same time on two computers.
@@ -21,7 +21,7 @@ Remove-Item $log -ErrorAction SilentlyContinue
 $settings = '{"app":"notification-reader","version":1,"settings":{"remind":true,"catchUp":true},"apps":{"default":false,"on":["Test Chat"MORE],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]},"WhatsApp":{"default":false,"on":[],"off":[]}},"important":{"Test Chat":["Mom"]},"words":"urgent","skip":"big sale","laptop":{"quietDnd":false,"quietMic":false,"quietLocked":false,"readKey":true,"lastKey":true,"typed":{"WhatsApp":"Family, Ravi"}}}'
 $more = ''
 if ($FakeTeams) { $more += ',"Microsoft Teams"' }
-if ($TestComputer) { $more += ',"WhatsApp","Telegram Desktop","Google Chrome"' }
+if ($TestComputer) { $more += ',"WhatsApp","Telegram Desktop","Google Chrome","WhatsApp Business"' }
 $settings = $settings.Replace('MORE', $more)
 [IO.File]::WriteAllText((Join-Path $Work 'NotificationReader.settings.json'), $settings)
 
@@ -32,9 +32,11 @@ function Read-Log {
   try { (New-Object IO.StreamReader $stream).ReadToEnd() } finally { $stream.Dispose() }
 }
 function Assert-Seen($text) {
-  foreach ($i in 1..100) { if ((Read-Log).Contains($text)) { "ok: $text"; return }; Start-Sleep -Milliseconds 300 }
+  foreach ($i in 1..100) { if ((Read-Log).Contains($text)) { "ok: $text"; return }; Assert-Phone; Start-Sleep -Milliseconds 300 }
   throw "never saw: $text`n--- log`n$(Read-Log)"
 }
+$phone = Join-Path $Work 'phone' # what the stand-in for a phone is told to send, and what went wrong there
+function Assert-Phone { if (Test-Path "$phone\failed.txt") { throw "the stand-in for a phone failed: $(Get-Content "$phone\failed.txt" -Raw)" } }
 function Assert-Never($text) { if ((Read-Log).Contains($text)) { throw "should not appear: $text`n--- log`n$(Read-Log)" }; "ok, never: $text" }
 
 $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
@@ -168,6 +170,25 @@ function Set-DoNotDisturb($state) {
   throw "no Do not disturb switch found. On the screen: $(($names | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique) -join ' | ')"
 }
 
+# Windows tells other apps that everything from a phone is from "Phone Link". The app has to find the name of the phone app by itself.
+function Start-Phone {
+  New-Item -ItemType Directory -Force $phone | Out-Null
+  $developer = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' # Windows only allows this in developer mode
+  New-Item $developer -Force | Out-Null
+  New-ItemProperty $developer -Name AllowDevelopmentWithoutDevLicense -Value 1 -PropertyType DWord -Force | Out-Null
+  Invoke-CommandInDesktopPackage -PackageFamilyName 'Microsoft.YourPhone_8wekyb3d8bbwe' -AppId App -PreventBreakaway -Command powershell.exe -Args "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\phone.ps1`" -Orders `"$phone`""
+  foreach ($i in 1..100) { if (Test-Path "$phone\ready.txt") { 'ok: the stand-in for a phone runs'; Send-Phone 'com.rapido.passenger' 'Rapido'; return }; Start-Sleep -Milliseconds 300 }
+  throw 'the stand-in for a phone did not start'
+}
+$script:calls = 0
+# Without a title and a text, Windows only gets to know the app. With -Bare, the name of the app is not above the message.
+function Send-Phone($id, $name, $title = '', $text = '', [switch]$Bare) {
+  $script:calls++
+  $draft = "$phone\{0:000}.new" -f $script:calls
+  [IO.File]::WriteAllText($draft, (@{ id = $id; app = $name; title = $title; text = $text; bare = [bool]$Bare } | ConvertTo-Json))
+  Move-Item $draft ($draft -replace 'new$', 'json')
+}
+
 # Teams shows its own pop-ups instead of Windows notifications.
 function Test-Teams {
   $pages = Join-Path $Work 'teams'
@@ -222,6 +243,7 @@ function Test-Teams {
 }
 
 function Start-App { Start-Process (Join-Path $Work 'NotificationReader.exe') -ArgumentList '--tray', '--silent', '--log', "`"$log`"" -PassThru }
+if ($TestComputer -and -not $Denied) { Start-Phone }
 $app = Start-App
 try {
   if ($Denied) {
@@ -283,6 +305,24 @@ try {
       # A website sends through the browser. Windows does not tell an app which website it was.
       Send-Toast 'New ticket' 'the printer is broken' 'NRTest.Chrome' -more '<text placement="attribution">help.example.com</text>'
       Assert-Seen 'SPEAK Google Chrome, New ticket: the printer is broken |'
+
+      Send-Phone 'com.whatsapp.w4b' 'WhatsApp Business' 'Cousins (2 messages): Sita' 'lunch on Sunday'
+      Assert-Seen 'SPEAK WhatsApp Business, Sita in Cousins: lunch on Sunday |'
+      Send-Phone 'com.whatsapp.w4b' 'WhatsApp Business' 'Bank' 'your OTP is 715320' -Bare
+      Assert-Seen 'SPEAK WhatsApp Business, Bank: a code, not read aloud |'
+      Assert-Never '715320'
+      Send-Phone 'in.swiggy.android' 'Swiggy' 'Hungry?' 'order now'
+      Assert-Seen 'SKIP Swiggy: this app is switched off'
+      # The same message comes from WhatsApp on the laptop and from the phone, and Phone Link shows it twice.
+      Send-Group 'Family fun' '~ Sita' 'said only once'
+      Assert-Seen 'said only once |'
+      foreach ($i in 1..2) { Send-Phone 'com.whatsapp.w4b' 'WhatsApp Business' 'Family fun: Sita' 'said only once' }
+      Assert-Seen 'SKIP WhatsApp Business: it also came from WhatsApp'
+      Assert-Seen 'SKIP WhatsApp Business: repeat'
+      Send-Phone 'com.whatsapp.w4b' 'WhatsApp Business' 'Family fun: Sita' 'only on the phone'
+      Assert-Seen 'only on the phone |'
+      if ((Get-Times 'said only once |') -ne 1) { throw "a message from both was read twice`n$(Read-Log)" }
+      Assert-Never 'PHONE'
     }
     if ($FakeTeams) { Test-Teams }
   }
@@ -305,6 +345,12 @@ try {
     Assert-Seen 'STOPPED'
     Push-Button 'Apps and chats'
     foreach ($i in 1..30) { try { $null = Find-Control 'Show * more apps'; break } catch { Start-Sleep -Milliseconds 500 } } # Windows has listed the apps
+    if ($TestComputer) {
+      Push-Button 'Show 1 app on your phone'
+      Switch-Choice 'Rapido'
+      Send-Phone 'com.rapido.passenger' 'Rapido' 'Your ride' 'the driver is here'
+      Assert-Seen 'SPEAK Rapido, Your ride: the driver is here |'
+    }
     Write-Into 'Find an app' 'notepad'
     Switch-Choice 'Notepad'
     if (-not [IO.File]::ReadAllText((Join-Path $Work 'NotificationReader.settings.json')).Contains('"Notepad"')) { throw 'Notepad was not switched on' }
@@ -444,6 +490,7 @@ finally {
   if (-not $app.HasExited) { $app.Kill() }
   if (Test-Path $microphone) { Remove-Item $microphone }
   if ($teams -and -not $teams.HasExited) { $teams.Kill() }
+  if (Test-Path $phone) { [IO.File]::WriteAllText("$phone\stop.txt", '') }
   # Take only the test notifications and the made-up apps away again.
   foreach ($id in $ids.Keys) {
     foreach ($tag in $script:sent) { try { [Windows.UI.Notifications.ToastNotificationManager]::History.Remove($tag, 'nr-test', $id) } catch { } }
