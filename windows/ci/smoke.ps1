@@ -1,8 +1,8 @@
 # Runs the real app from an empty folder, posts real Windows notifications and checks what it does with them.
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
 # -Denied is for a computer that does not let apps see notifications: the app must then say so.
-# -DoNotDisturb also switches that Windows setting on and off, so only use it on a test computer.
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$DoNotDisturb)
+# -TestComputer also switches Do not disturb on and off in Windows and locks the screen at the end.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$TestComputer)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
 $Work = (Resolve-Path $Work).Path
@@ -57,6 +57,7 @@ function Find-Control($name) {
   if (-not $c) { throw "not in the window: $name" }
   $c
 }
+function Switch-Choice($name) { (Find-Control $name).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
 
 # Uses the real switch in Windows Settings.
 function Set-DoNotDisturb($state) {
@@ -116,11 +117,11 @@ try {
   $window = Get-Window
   (Find-Control 'Read my notifications now').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   Assert-Seen 'DRAWER'
-  if ($DoNotDisturb) {
+  if ($TestComputer) {
     Set-DoNotDisturb 'On'
     Send-Toast 'Family' 'Ravi: read, because the choice is off'
     Assert-Seen "SPEAK $from, Family: Ravi: read, because the choice is off |"
-    (Find-Control 'Obey Do not disturb').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Switch-Choice 'Obey Do not disturb'
     Send-Toast 'Family' 'Ravi: sent while quiet'
     Assert-Seen "SKIP ${from}: Do not disturb was on"
     Assert-Never 'sent while quiet'
@@ -128,7 +129,7 @@ try {
     Send-Toast 'Family' 'Ravi: sent afterwards'
     Assert-Seen "SPEAK $from, Family: Ravi: sent afterwards |"
   }
-  (Find-Control 'Read notifications aloud').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  Switch-Choice 'Read notifications aloud'
   Send-Toast 'Family' 'Ravi: this one stays quiet'
   Assert-Seen "SKIP ${from}: reading is switched off"
   Assert-Never 'this one stays quiet'
@@ -137,6 +138,18 @@ try {
 
   $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 10; $app.Refresh()
   'processor use while waiting: {0:0.0}% of one core, memory {1:0} MB' -f (($app.TotalProcessorTime.TotalSeconds - $cpu) * 10), ($app.PrivateMemorySize64 / 1MB)
+
+  if ($TestComputer) {
+    Switch-Choice 'Read notifications aloud'
+    Switch-Choice 'Stay quiet while the laptop is locked'
+    Send-Toast 'Family' 'Ravi: sent before locking'
+    Assert-Seen "SPEAK $from, Family: Ravi: sent before locking |"
+    & "$env:SystemRoot\System32\rundll32.exe" user32.dll,LockWorkStation
+    Start-Sleep 3
+    Send-Toast 'Family' 'Ravi: sent while locked'
+    Assert-Seen "SKIP ${from}: the laptop was locked"
+    Assert-Never 'sent while locked'
+  }
   'ALL WINDOWS CHECKS PASSED'
 }
 finally {

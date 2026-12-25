@@ -39,8 +39,13 @@ public static class Device
     static bool InUse(RegistryKey? parent) => parent != null && parent.GetSubKeyNames().Any(name =>
     {
         using var app = parent.OpenSubKey(name);
-        return app?.GetValue("LastUsedTimeStart") is long and > 0 && app.GetValue("LastUsedTimeStop") is long and 0;
+        return app?.GetValue("LastUsedTimeStart") is long start && start > WindowsStarted && app.GetValue("LastUsedTimeStop") is long and 0;
     });
+
+    /// <summary>A crash during a call leaves the microphone marked as in use for ever, so older marks do not count.</summary>
+    static readonly long WindowsStarted = DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64()).ToFileTimeUtc();
+
+    [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
 
     /// <summary>
     /// True while "Do not disturb" is on, also when Windows turned it on by itself for a full-screen app.
