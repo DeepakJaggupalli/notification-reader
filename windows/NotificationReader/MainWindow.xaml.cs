@@ -237,7 +237,7 @@ public partial class MainWindow : Window
             parent.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("Heading") });
         }
         var panel = new StackPanel();
-        parent.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = panel });
+        parent.Children.Add(new Border { Style = (Style)FindResource("CardBox"), Child = panel });
         return panel;
     }
 

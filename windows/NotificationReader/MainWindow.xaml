@@ -5,7 +5,7 @@
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}"
         FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
     <Window.Resources>
-        <Style x:Key="Card" TargetType="Border">
+        <Style x:Key="CardBox" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource Card}" />
             <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
             <Setter Property="BorderThickness" Value="1" />

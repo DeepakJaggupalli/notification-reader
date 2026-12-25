@@ -55,12 +55,16 @@ never "from 1 chat"
 never "come early"
 never "482910"
 
-adb shell cmd notification set_dnd priority
+# Android 10 cannot switch Do Not Disturb from a script, so that check starts with Android 11.
+DND=no; if adb shell cmd notification set_dnd priority >/dev/null 2>&1; then DND=yes; fi
+echo "can switch Do Not Disturb: $DND"
+if [ $DND = yes ]; then
 sleep 1
 post "-S messaging --conversation Family --message 'Ravi:late night joke' t4 x"
 wait_for "SKIP Do Not Disturb was on"
 never "late night joke"
 adb shell cmd notification set_dnd off
+fi
 
 wait_for "DONE" # the voice engine really played something to the end
 never "ERROR"
@@ -69,7 +73,7 @@ adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
 shot android-main
 tap "Read my notifications now"
 wait_for "DRAWER"
-once "Ravi in Family: late night joke" # skipped before, read when asked
+[ $DND = no ] || once "Ravi in Family: late night joke" # skipped before, read when asked
 tap "Choose apps and chats"; sleep 2
 shot android-apps
 tap "Choose chats in Shell"
