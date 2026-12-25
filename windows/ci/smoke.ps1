@@ -17,7 +17,12 @@ Remove-Item $log -ErrorAction SilentlyContinue
 $settings = '{"app":"notification-reader","version":1,"settings":{"remind":true,"catchUp":true},"apps":{"default":false,"on":["Test Chat"],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"important":{"Test Chat":["Mom"]},"words":"urgent","skip":"big sale","laptop":{"quietDnd":false,"quietMic":false,"quietLocked":false,"readKey":true}}'
 [IO.File]::WriteAllText((Join-Path $Work 'NotificationReader.settings.json'), $settings)
 
-function Read-Log { if (Test-Path $log) { [IO.File]::ReadAllText($log) } else { '' } }
+# Shares the file, because the app may write to it at the same moment.
+function Read-Log {
+  if (-not (Test-Path $log)) { return '' }
+  $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+  try { (New-Object IO.StreamReader $stream).ReadToEnd() } finally { $stream.Dispose() }
+}
 function Assert-Seen($text) {
   foreach ($i in 1..100) { if ((Read-Log).Contains($text)) { "ok: $text"; return }; Start-Sleep -Milliseconds 300 }
   throw "never saw: $text`n--- log`n$(Read-Log)"

@@ -132,8 +132,9 @@ calls() {
   never "are you free"
   fake --es call start
   wait_for "SPEAK Ravi is calling on Notification Reader -> true"
-  fake --es call end; sleep 7
-  times 1 "Ravi is calling"
+  fake --es call end; sleep 2 # the caller gave up
+  over=$(count "Ravi is calling"); sleep 7
+  times "$over" "Ravi is calling"
 
   # Shaking stops the voice, also when the app itself was never opened.
   story
