@@ -1,7 +1,7 @@
 # Runs the real app from an empty folder, posts real Windows notifications and checks what it does with them.
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
 # -Denied is for a computer that does not let apps see notifications: the app must then say so.
-# -TestComputer also switches Do not disturb on and off in Windows and locks the screen at the end.
+# -TestComputer also switches Do not disturb on and off in Windows and tries to lock the screen at the end.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$TestComputer)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -58,6 +58,26 @@ function Find-Control($name) {
   $c
 }
 function Switch-Choice($name) { (Find-Control $name).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+
+Add-Type -Namespace Smoke -Name Native -UsingNamespace System.Text -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string name);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int process);
+[DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+public static int Tell(int process, uint message, int what) {
+  var told = 0; var h = IntPtr.Zero;
+  while ((h = FindWindowEx(IntPtr.Zero, h, null, null)) != IntPtr.Zero) {
+    int p; GetWindowThreadProcessId(h, out p); if (p != process) continue;
+    var type = new StringBuilder(256); GetClassName(h, type, 256);
+    if (type.ToString().StartsWith(".NET-BroadcastEventWindow")) { SendMessage(h, message, (IntPtr)what, IntPtr.Zero); told++; }
+  }
+  return told;
+}
+'@
+# Tells the app that the screen was locked or unlocked, with the message Windows sends. The screen stays as it is.
+function Send-Lock([bool]$locked) {
+  if ([Smoke.Native]::Tell($app.Id, 0x02B1, $(if ($locked) { 7 } else { 8 })) -lt 1) { throw 'the app does not listen for the lock' }
+}
 
 # Uses the real switch in Windows Settings.
 function Set-DoNotDisturb($state) {
@@ -139,16 +159,26 @@ try {
   $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 10; $app.Refresh()
   'processor use while waiting: {0:0.0}% of one core, memory {1:0} MB' -f (($app.TotalProcessorTime.TotalSeconds - $cpu) * 10), ($app.PrivateMemorySize64 / 1MB)
 
+  Switch-Choice 'Read notifications aloud'
+  Switch-Choice 'Stay quiet while the laptop is locked'
+  Send-Lock $true
+  Send-Toast 'Family' 'Ravi: sent while locked'
+  Assert-Seen "SKIP ${from}: the laptop was locked"
+  Assert-Never 'sent while locked'
+  Send-Lock $false
+  Send-Toast 'Family' 'Ravi: sent after unlocking'
+  Assert-Seen "SPEAK $from, Family: Ravi: sent after unlocking |"
+
   if ($TestComputer) {
-    Switch-Choice 'Read notifications aloud'
-    Switch-Choice 'Stay quiet while the laptop is locked'
-    Send-Toast 'Family' 'Ravi: sent before locking'
-    Assert-Seen "SPEAK $from, Family: Ravi: sent before locking |"
     & "$env:SystemRoot\System32\rundll32.exe" user32.dll,LockWorkStation
-    Start-Sleep 3
-    Send-Toast 'Family' 'Ravi: sent while locked'
-    Assert-Seen "SKIP ${from}: the laptop was locked"
-    Assert-Never 'sent while locked'
+    $here = (Get-Process -Id $PID).SessionId
+    foreach ($i in 1..16) { $lockScreen = Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $here }; if ($lockScreen) { break }; Start-Sleep -Milliseconds 500 }
+    if ($lockScreen) {
+      Start-Sleep 1
+      Send-Toast 'Family' 'Ravi: sent on a really locked screen'
+      Start-Sleep 6
+      Assert-Never 'sent on a really locked screen'
+    } else { 'note: this computer cannot be locked, so only the message was tested' }
   }
   'ALL WINDOWS CHECKS PASSED'
 }
