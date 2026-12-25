@@ -71,6 +71,19 @@ public class LogicTests
         }
     }
 
+    /// <summary>WhatsApp for Windows writes "~ Ravi", an invisible mark, a colon and then the message. Teams writes only "Ravi: ", but says that it is a group.</summary>
+    [Theory]
+    [InlineData("~ Ravi Kumar\u200E: hello there", false, "Ravi Kumar", "hello there")]
+    [InlineData("Ravi\u200E: see: this\nand that", false, "Ravi", "see: this\nand that")]
+    [InlineData("~ Ravi: hello", false, "Ravi", "hello")]
+    [InlineData("Note: buy milk", false, "", "Note: buy milk")]
+    [InlineData("\u200E\u2764\uFE0F", false, "", "\u2764\uFE0F")]
+    [InlineData("Ravi Kumar: see: this", true, "Ravi Kumar", "see: this")]
+    [InlineData("Ravi:", true, "Ravi", "")] // only a picture
+    [InlineData("see you at 10:30", true, "", "see you at 10:30")]
+    [InlineData("https://a.b/c", true, "", "https://a.b/c")]
+    public void Groups(string text, bool isGroup, string sender, string message) => Assert.Equal((sender, message), Logic.FromGroup(text, isGroup));
+
     [Fact]
     public void Rules()
     {

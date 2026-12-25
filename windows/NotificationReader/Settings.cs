@@ -12,7 +12,7 @@ namespace NotificationReader;
 public sealed class Settings
 {
     // Choices that can be copied to and from the phone.
-    public bool Otp = true, Headphones, NameOnly, Short, NoEmoji, Quiet, Remind, CatchUp;
+    public bool Otp = true, Headphones, NameOnly, Short, NoEmoji, SkipGroups, Quiet, Remind, CatchUp;
     public int QuietStart = 22 * 60, QuietEnd = 7 * 60, Speed = 100, Volume = 100;
     public Rule Apps = new();
     public Dictionary<string, Rule> Chats = new();
@@ -24,6 +24,8 @@ public sealed class Settings
     // Choices for this laptop only.
     public bool Enabled = true, LeaveChats, QuietDnd = true, QuietLocked = true, QuietMic = true, QuietUsing, ReadKey, TrayHintShown;
     public string Voice = "";
+    /// <summary>What the user typed for an app: chats, groups and people to read when not every chat is read.</summary>
+    public Dictionary<string, string> Typed = new();
     /// <summary>Apps and chats that have sent something, only used to show choices.</summary>
     public Dictionary<string, SortedSet<string>> Seen = new();
 
@@ -41,7 +43,17 @@ public sealed class Settings
     }
 
     public Rule ChatRule(string app) => Chats.TryGetValue(app, out var r) ? r : Chats[app] = new Rule();
-    public bool ChatOn(string app, string chat) => !Chats.TryGetValue(app, out var r) || r.IsOn(chat);
+    bool ReadsEveryChat(string app) => !Chats.TryGetValue(app, out var r) || r.Default;
+
+    public bool ChatOn(string app, string chat) =>
+        !Chats.TryGetValue(app, out var r) || r.IsOn(chat) || IsImportant(app, chat) || IsTyped(app, chat);
+
+    /// <summary>The user typed the name of this chat, group or person. One word is enough, so "Family" also stands for "Family group".</summary>
+    public bool IsTyped(string app, string name) =>
+        !ReadsEveryChat(app) && Typed.TryGetValue(app, out var names) && Logic.HasWord(name, Logic.Words(names));
+
+    /// <summary>The user picked this very chat, so it is read even when group chats are skipped.</summary>
+    public bool IsChosen(string app, string chat) => ReadsEveryChat(app) ? IsImportant(app, chat) : ChatOn(app, chat);
 
     public bool Remember(string app, string chat)
     {
@@ -111,7 +123,7 @@ public sealed class Settings
             ["version"] = 1,
             ["settings"] = new Dictionary<string, object>
             {
-                ["otp"] = Otp, ["headphones"] = Headphones, ["nameOnly"] = NameOnly, ["short"] = Short, ["noEmoji"] = NoEmoji,
+                ["otp"] = Otp, ["headphones"] = Headphones, ["nameOnly"] = NameOnly, ["short"] = Short, ["noEmoji"] = NoEmoji, ["skipGroups"] = SkipGroups,
                 ["quiet"] = Quiet, ["remind"] = Remind, ["catchUp"] = CatchUp,
                 ["quietStart"] = QuietStart, ["quietEnd"] = QuietEnd, ["speed"] = Speed, ["volume"] = Volume,
             },
@@ -125,7 +137,7 @@ public sealed class Settings
             o["laptop"] = new Dictionary<string, object>
             {
                 ["enabled"] = Enabled, ["leaveChats"] = LeaveChats, ["quietDnd"] = QuietDnd, ["quietLocked"] = QuietLocked,
-                ["quietMic"] = QuietMic, ["quietUsing"] = QuietUsing, ["readKey"] = ReadKey, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice,
+                ["quietMic"] = QuietMic, ["quietUsing"] = QuietUsing, ["readKey"] = ReadKey, ["trayHintShown"] = TrayHintShown, ["voice"] = Voice, ["typed"] = Typed,
             };
             o["seen"] = Seen.ToDictionary(p => p.Key, p => (object)p.Value.ToArray());
         }
@@ -138,7 +150,7 @@ public sealed class Settings
         if (o == null || !"notification-reader".Equals(Get(o, "app")) || Get(o, "settings") is not Dictionary<string, object> s)
             throw new FormatException("Not a Notification Reader file");
         Otp = Flag(s, "otp", true); Headphones = Flag(s, "headphones", false);
-        NameOnly = Flag(s, "nameOnly", false); Short = Flag(s, "short", false); NoEmoji = Flag(s, "noEmoji", false);
+        NameOnly = Flag(s, "nameOnly", false); Short = Flag(s, "short", false); NoEmoji = Flag(s, "noEmoji", false); SkipGroups = Flag(s, "skipGroups", false);
         Quiet = Flag(s, "quiet", false); Remind = Flag(s, "remind", false); CatchUp = Flag(s, "catchUp", false);
         QuietStart = Number(s, "quietStart", 22 * 60, 0, 1439); QuietEnd = Number(s, "quietEnd", 7 * 60, 0, 1439);
         Speed = Number(s, "speed", 100, 50, 200); Volume = Number(s, "volume", 100, 10, 100);
@@ -154,6 +166,7 @@ public sealed class Settings
         QuietMic = Flag(l, "quietMic", true); QuietUsing = Flag(l, "quietUsing", false);
         ReadKey = Flag(l, "readKey", false); TrayHintShown = Flag(l, "trayHintShown", false);
         Voice = Get(l, "voice") as string ?? "";
+        Typed = Map(Get(l, "typed")).ToDictionary(p => p.Key, p => p.Value as string ?? "");
         Seen = Map(Get(o, "seen")).ToDictionary(p => p.Key, p => new SortedSet<string>(Names(p.Value), StringComparer.CurrentCultureIgnoreCase));
     }
 

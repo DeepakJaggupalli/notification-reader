@@ -45,13 +45,13 @@ class ChatsActivity : Page() {
                 isChecked = store.isImportant(app, c)
             }
             row.addView(star, LinearLayout.LayoutParams(dp(48), dp(48)))
-            val read = row.toggle(c, rule.isOn(c)) {
+            val read = row.toggle(c, store.chatOn(app, c)) {
                 store.setRule(key, store.rule(key).with(c, it))
                 if (!it) star.isChecked = false
             }
             star.setOnCheckedChangeListener { _, important ->
                 store.setImportant(app, c, important)
-                if (important) read.isChecked = true
+                read.isChecked = store.chatOn(app, c)
             }
         }
     }

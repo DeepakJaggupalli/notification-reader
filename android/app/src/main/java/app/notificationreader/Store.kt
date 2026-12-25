@@ -30,7 +30,7 @@ class Store(ctx: Context) {
 
     val enabled get() = flag(ENABLED, true)
     fun appOn(app: String) = rule(APPS).isOn(app)
-    fun chatOn(app: String, chat: String) = rule(CHATS + app).isOn(chat)
+    fun chatOn(app: String, chat: String) = rule(CHATS + app).isOn(chat) || isImportant(app, chat)
     fun isImportant(app: String, chat: String) = chat in names(IMPORTANT + app)
     fun setImportant(app: String, chat: String, v: Boolean) {
         val now = names(IMPORTANT + app)
@@ -126,7 +126,7 @@ class Store(ctx: Context) {
         const val LEAVE_CHATS = "leaveChats"
         val FLAGS = listOf(
             OTP to true, HEADPHONES to false, NAME_ONLY to false, SHORT to false, NO_EMOJI to false, QUIET to false,
-            REMIND to false, CATCH_UP to false
+            SKIP_GROUPS to false, REMIND to false, CATCH_UP to false
         )
         val NUMBERS = listOf(QUIET_START to 22 * 60, QUIET_END to 7 * 60, SPEED to 100, VOLUME to 100)
         /** The smallest and the largest value that makes sense. */

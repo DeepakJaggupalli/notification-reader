@@ -2,6 +2,8 @@ Reads your notifications out loud on your phone and laptop.
 
 **New in 1.2**
 
+- Choose from all installed apps, and type the names of the chats, groups or people you want to hear (laptop)
+- Skip group chats, or hear who wrote in which group (now also on the laptop, for WhatsApp and Teams)
 - Reads the pop-ups of Microsoft Teams (laptop)
 - Says who is calling, for phone calls and for calls in apps such as WhatsApp (phone)
 - Stars for important chats, and words to listen for: read even in quiet times

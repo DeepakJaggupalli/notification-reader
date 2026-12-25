@@ -99,6 +99,23 @@ public static class Logic
         "msg = message", "nvm = never mind", "omw = on my way", "pls = please", "plz = please", "ppl = people", "sry = sorry",
         "thx = thanks", "tmrw = tomorrow", "ttyl = talk to you later", "ty = thank you", "wbu = what about you", "wyd = what are you doing");
 
+    /// <summary>Characters that only steer the direction of a text. Joiners stay, because emojis need them.</summary>
+    static readonly Regex Invisible = new("[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]");
+    static readonly Regex GroupMessage = new("^(?<sign>~\\s*)?(?<who>[^:\n]{1,60}?)(?<sign>\u200E)?:(\\s+(?<text>.*))?$", RegexOptions.Singleline);
+
+    /// <summary>
+    /// In a group, the sender goes before the message: "Ravi: hello". WhatsApp for Windows adds a "~" or an invisible mark
+    /// to the name. Without those, "Note: buy milk" stays as it is, unless this is known to be a group.
+    /// </summary>
+    public static (string Sender, string Text) FromGroup(string text, bool isGroup = false)
+    {
+        var m = GroupMessage.Match(text);
+        return m.Success && (isGroup || m.Groups["sign"].Success) ? (Plain(m.Groups["who"].Value), Plain(m.Groups["text"].Value)) : ("", Plain(text));
+    }
+
+    /// <summary>Without invisible characters.</summary>
+    public static string Plain(string text) => Invisible.Replace(text, "").Trim();
+
     static bool HasCode(string text) => BareCode.IsMatch(text) || (CodeWord.IsMatch(text) && Digits.IsMatch(text));
 
     /// <summary>True when the notification carries an OTP or similar code. A chat's name is not part of the message.</summary>

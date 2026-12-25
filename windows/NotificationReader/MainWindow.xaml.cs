@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -134,6 +135,7 @@ public partial class MainWindow : Window
     internal void ShowPage(string title)
     {
         SubTitle.Text = title;
+        if (title == "Apps and chats") LoadApps();
         DrawPage();
         SubScroll.ScrollToTop();
         MainPage.Visibility = Visibility.Collapsed;
@@ -177,7 +179,7 @@ public partial class MainWindow : Window
         foreach (var h in reader.Recent)
         {
             var a = h.What;
-            var text = a.Hidden ? "A code" : a.Text;
+            var text = (a.Sender.Length > 0 ? a.Sender + ": " : "") + (a.Hidden ? "a code" : a.Text);
             var lines = new StackPanel();
             lines.Children.Add(Small(string.Join(" · ", new[] { a.App, a.Chat }.Where(s => s.Length > 0).Distinct())));
             lines.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 58, Margin = new Thickness(0, 2, 0, 2) });
@@ -198,73 +200,139 @@ public partial class MainWindow : Window
         }) Row(card, name, $"Reading goes on at {until:t}", () => { reader.Pause(until); ShowMain(); });
     }
 
-    void BuildChoices(string? open = null)
+    // ---- which apps and chats
+
+    /// <summary>The installed apps, and whether each one has sent something before. Empty until Windows has listed them.</summary>
+    Dictionary<string, bool> installed = new();
+    StackPanel appList = null!;
+    string find = "";
+    bool showAll;
+    internal Func<Task<Dictionary<string, bool>>> FindApps = InstalledApps.Find;
+
+    async void LoadApps()
     {
-        Sub.Children.Clear();
-        Toggle(Card(Sub), "Read every app",
-            settings.Apps.Default ? "Switch off the apps you do not want." : "Only the apps you switch on are read.",
-            settings.Apps.Default, v => { settings.Apps.Default = v; BuildChoices(); });
-        if (settings.Seen.Count == 0)
-        {
-            Note(Sub, "No apps yet. An app appears here after its first notification.").Margin = new Thickness(4, 16, 4, 0);
-            return;
-        }
-        Sub.Children.Add(new TextBlock { Text = "Sent you notifications", Style = (Style)FindResource("Heading") });
-        foreach (var app in settings.Seen.Keys.OrderBy(a => a, StringComparer.CurrentCultureIgnoreCase))
-        {
-            var card = Card(Sub);
-            ((Border)card.Parent).Margin = new Thickness(0, 0, 0, 8);
-            var chats = new StackPanel { Visibility = app == open ? Visibility.Visible : Visibility.Collapsed, Margin = new Thickness(16, 0, 0, 0) };
-            Button more = null!;
-            Toggle(card, app, null, settings.Apps.IsOn(app), v =>
-            {
-                settings.Apps.Set(app, v);
-                more.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
-                if (!v) chats.Visibility = Visibility.Collapsed;
-            });
-            more = Action(card, app == open ? "Hide chats" : "Choose chats", false, () =>
-            {
-                var show = chats.Visibility != Visibility.Visible;
-                chats.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                more.Content = Words(show ? "Hide chats" : "Choose chats");
-                AutomationProperties.SetName(more, $"{(show ? "Hide" : "Choose")} chats in {app}");
-            });
-            AutomationProperties.SetName(more, $"{(app == open ? "Hide" : "Choose")} chats in {app}");
-            more.HorizontalAlignment = HorizontalAlignment.Left;
-            more.Visibility = settings.Apps.IsOn(app) ? Visibility.Visible : Visibility.Collapsed;
-            BuildChats(chats, app);
-            card.Children.Add(chats);
-        }
+        (find, showAll) = ("", false);
+        var found = await FindApps();
+        var isNew = !new HashSet<string>(found.Keys).SetEquals(installed.Keys);
+        installed = found;
+        foreach (var app in found.Where(a => a.Value)) isNew |= settings.Remember(app.Key, "");
+        if (!isNew) return;
+        settings.Save();
+        if (SubPage.Visibility == Visibility.Visible && SubTitle.Text == "Apps and chats") FillApps();
     }
+
+    void BuildChoices()
+    {
+        var top = Card(Sub);
+        Toggle(top, "Read every app",
+            settings.Apps.Default ? "Switch off the apps you do not want." : "Only the apps you switch on are read.",
+            settings.Apps.Default, v => { settings.Apps.Default = v; DrawPage(); });
+        Toggle(top, "Skip group chats", "In WhatsApp and Teams. Groups you chose by name or gave a star, and messages with one of your words, are still read.", settings.SkipGroups, v => settings.SkipGroups = v);
+        var box = Box("Find an app", find);
+        box.TextChanged += (_, _) => { find = box.Text; FillApps(); };
+        Sub.Children.Add(new TextBlock { Text = "Find an app", Style = (Style)FindResource("Heading") });
+        Sub.Children.Add(box);
+        Sub.Children.Add(appList = new StackPanel());
+        FillApps();
+    }
+
+    void FillApps()
+    {
+        appList.Children.Clear();
+        var looking = find.Trim().Length > 0;
+        List<string> Found(IEnumerable<string> names) =>
+            names.Where(n => n.IndexOf(find.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList();
+        void Section(string title, List<string> names)
+        {
+            if (names.Count == 0) return;
+            appList.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("Heading") });
+            foreach (var app in names) AppCard(app);
+        }
+        // Apps that sent something, and apps the user switched on or off.
+        var known = settings.Seen.Keys.Union(settings.Apps.On).Union(settings.Apps.Off).ToList();
+        var yours = Found(known).OrderBy(a => !settings.Apps.IsOn(a)).ToList();
+        var others = Found(installed.Keys.Except(known));
+        Section("Your apps", yours);
+        if (looking || showAll) Section("Other apps on this laptop", others);
+        else if (others.Count > 0) Action(appList, $"Show {others.Count} more apps", false, () => { showAll = true; FillApps(); }).Margin = new Thickness(0, 12, 0, 0);
+        if (yours.Count + others.Count == 0)
+            Note(appList, looking ? "No app has this name." : "No apps yet. An app appears here after its first notification.");
+    }
+
+    void AppCard(string app)
+    {
+        var card = Card(appList);
+        ((Border)card.Parent).Margin = new Thickness(0, 0, 0, 8);
+        var chats = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(16, 0, 0, 0) };
+        var kinds = Kind(app) + "s";
+        Button more = null!;
+        void Open(bool show)
+        {
+            chats.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show) BuildChats(chats, app); else chats.Children.Clear();
+            more.Content = Words($"{(show ? "Hide" : "Choose")} {kinds}");
+            AutomationProperties.SetName(more, $"{(show ? "Hide" : "Choose")} {kinds} in {app}");
+        }
+        Toggle(card, app, null, settings.Apps.IsOn(app), v =>
+        {
+            settings.Apps.Set(app, v);
+            more.Visibility = v ? Visibility.Visible : Visibility.Collapsed;
+            if (!v) Open(false);
+        });
+        more = Action(card, "", false, () => Open(chats.Visibility != Visibility.Visible));
+        more.HorizontalAlignment = HorizontalAlignment.Left;
+        more.Visibility = settings.Apps.IsOn(app) ? Visibility.Visible : Visibility.Collapsed;
+        Open(false);
+        card.Children.Add(chats);
+    }
+
+    static string Kind(string app) => Logic.IsChatApp(app) ? "chat" : "sender";
 
     void BuildChats(StackPanel panel, string app)
     {
+        panel.Children.Clear();
         var rule = settings.ChatRule(app);
-        Toggle(panel, "Read every chat",
-            rule.Default ? "Switch off the chats you do not want. New chats are read." : "Only the chats you switch on are read.",
-            rule.Default, v => { rule.Default = v; BuildChoices(app); });
-        if (settings.Seen[app].Count == 0)
+        var kind = Kind(app);
+        var list = new StackPanel();
+        Toggle(panel, $"Read every {kind}",
+            rule.Default ? $"New {kind}s are read too. Switch this off to hear only the ones you choose." : "Only the ones you choose are read.",
+            rule.Default, v => { rule.Default = v; BuildChats(panel, app); });
+        if (!rule.Default)
+            Field(panel, kind == "chat" ? "Chats, groups or people" : "Senders",
+                "Type names, with commas between them. One word of a name is enough. For example: " + (kind == "chat" ? "Family, Ravi, Project team" : "Ravi, Accounts"),
+                settings.Typed.TryGetValue(app, out var names) ? names : "", v => { settings.Typed[app] = v; FillChats(list, app); });
+        panel.Children.Add(list);
+        FillChats(list, app);
+    }
+
+    void FillChats(StackPanel list, string app)
+    {
+        list.Children.Clear();
+        var rule = settings.ChatRule(app);
+        if (!settings.Seen.TryGetValue(app, out var seen) || seen.Count == 0)
         {
-            Note(panel, "No chats yet. A chat appears here after its next notification.");
+            Note(list, $"This list is still empty. Each {Kind(app)} appears here after its next notification.");
             return;
         }
-        Note(panel, "Give important chats a star. They are read even in quiet times.");
-        foreach (var chat in settings.Seen[app])
+        Note(list, (rule.Default ? "" : "Or choose from this list. ") + "Give important ones a star. They are read even in quiet times.");
+        foreach (var chat in seen)
         {
             var row = new DockPanel();
             var star = new ToggleButton { IsChecked = settings.IsImportant(app, chat), Style = (Style)FindResource("Star") };
             AutomationProperties.SetName(star, $"{chat} is important");
             row.Children.Add(star);
-            var read = Toggle(row, chat, null, rule.IsOn(chat), v => { rule.Set(chat, v); if (!v) star.IsChecked = false; });
+            var typed = settings.IsTyped(app, chat);
+            var read = Toggle(row, chat, typed ? "Read because of the names above" : null, settings.ChatOn(app, chat), v => { rule.Set(chat, v); if (!v) star.IsChecked = false; });
+            read.IsEnabled = !typed;
             void Mark(bool important)
             {
                 settings.SetImportant(app, chat, important);
-                if (important) read.IsChecked = true;
+                read.IsChecked = settings.ChatOn(app, chat);
                 settings.Save();
             }
             star.Checked += (_, _) => Mark(true);
             star.Unchecked += (_, _) => Mark(false);
-            panel.Children.Add(row);
+            list.Children.Add(row);
         }
     }
 
@@ -424,10 +492,16 @@ public partial class MainWindow : Window
     {
         parent.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 8, 0, 0) });
         Note(parent, about);
-        var box = new TextBox { Text = value, AcceptsReturn = lines > 1, MinLines = lines, MaxLines = 10, Style = (Style)FindResource("Field") };
-        AutomationProperties.SetName(box, label);
+        var box = Box(label, value, lines);
         box.TextChanged += (_, _) => { change(box.Text.Replace("\r\n", "\n")); settings.Save(); };
         parent.Children.Add(box);
+    }
+
+    TextBox Box(string name, string value, int lines = 1)
+    {
+        var box = new TextBox { Text = value, AcceptsReturn = lines > 1, MinLines = lines, MaxLines = 10, Style = (Style)FindResource("Field") };
+        AutomationProperties.SetName(box, name);
+        return box;
     }
 
     void Slide(Panel parent, string label, int min, int max, int value, Action<int> change)

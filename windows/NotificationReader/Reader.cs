@@ -24,7 +24,9 @@ public sealed class Heard(DateTime time, Announcement what, string? why, bool mi
 /// <summary>Looks at the Windows notification centre every two seconds, and at the pop-ups of Teams every second, and reads what is new.</summary>
 public sealed class Reader : IDisposable
 {
-    sealed record Note(uint Id, string App, string Title, string Text, bool IsChat);
+    /// <param name="Title">The chat, the group or, in other apps, the first line.</param>
+    /// <param name="Sender">Who wrote it in a group. Empty in a chat of two people.</param>
+    sealed record Note(uint Id, string App, string Title, string Sender, string Text, bool IsChat);
 
     readonly Settings settings;
     readonly Speaker speaker;
@@ -106,7 +108,7 @@ public sealed class Reader : IDisposable
     async Task LookAtTeams()
     {
         if (!settings.Apps.IsOn(TeamsPopups.App)) return;
-        try { foreach (var (title, text) in await teams.Look()) Arrived(new Note(0, TeamsPopups.App, Logic.ChatName(title), text, IsChat: true)); }
+        try { foreach (var (title, text, isGroup) in await teams.Look()) Arrived(Message(0, TeamsPopups.App, title, text, isGroup)); }
         catch (Exception e) { Log.Write("ERROR " + e.Message); }
     }
 
@@ -257,7 +259,7 @@ public sealed class Reader : IDisposable
     // ---- understanding a notification
 
     Announcement Announce(Note note) => new(
-        note.App, note.Title, "", note.Text, settings.NameOnly,
+        note.App, note.Title, note.Sender, note.Text, settings.NameOnly,
         settings.Otp && Logic.HidesCode(note.Title, note.Text, note.IsChat)) { IsChat = note.IsChat };
 
     bool Remember(Note note) =>
@@ -282,19 +284,28 @@ public sealed class Reader : IDisposable
             .FirstOrDefault(t => t.Count > 0);
         if (texts == null) return null;
         (app, texts) = Logic.Origin(app.Trim(), texts);
-        var title = texts.Count > 1 ? Logic.ChatName(texts[0]) : "";
-        return new Note(n.Id, app, title, string.Join(". ", texts.Skip(texts.Count > 1 ? 1 : 0)), Logic.IsChatApp(app));
+        var title = texts.Count > 1 ? texts[0] : "";
+        var text = string.Join(". ", texts.Skip(texts.Count > 1 ? 1 : 0));
+        return Logic.IsChatApp(app) ? Message(n.Id, app, title, text)
+            : new Note(n.Id, app, Logic.ChatName(Logic.Plain(title)), "", Logic.Plain(text), IsChat: false);
+    }
+
+    static Note Message(uint id, string app, string title, string text, bool isGroup = false)
+    {
+        var (sender, message) = Logic.FromGroup(text, isGroup);
+        return new Note(id, app, Logic.ChatName(Logic.Plain(title)), sender, message, IsChat: true);
     }
 
     // ---- why something is not read, in words for the window
 
-    static string About(Note note) => note.IsChat ? note.Text : $"{note.Title} {note.Text}";
+    static string About(Note note) => note.IsChat ? $"{note.Sender} {note.Text}" : $"{note.Title} {note.Text}";
     bool HasMyWord(Note note) => Logic.HasWord(About(note), Logic.Words(settings.Words));
 
     /// <summary>The user does not want to hear this one, now or later.</summary>
     string? Unwanted(Note note) =>
         HasMyWord(note) ? null
-        : !settings.ChatOn(note.App, note.Title) ? "this chat is switched off"
+        : !settings.ChatOn(note.App, note.Title) && !settings.IsTyped(note.App, note.Sender) ? "this chat is switched off"
+        : settings.SkipGroups && note.Sender.Length > 0 && !settings.IsChosen(note.App, note.Title) ? "group chats are skipped"
         : Logic.HasWord(About(note), Logic.Words(settings.Skip)) ? "it has a word you skip"
         : null;
 

@@ -12,7 +12,7 @@ public class SettingsTests : IDisposable
     static void AssertExample(Settings s)
     {
         Assert.False(s.Otp);
-        Assert.True(s.Headphones && s.NameOnly && s.Short && s.NoEmoji && s.Quiet && s.Remind && s.CatchUp);
+        Assert.True(s.Headphones && s.NameOnly && s.Short && s.NoEmoji && s.SkipGroups && s.Quiet && s.Remind && s.CatchUp);
         Assert.Equal((1350, 390, 125, 80), (s.QuietStart, s.QuietEnd, s.Speed, s.Volume));
         Assert.Equal(("urgent, Ravi", "sale", "brb = be right back"), (s.Words, s.Skip, s.SayAs));
         Assert.True(s.IsImportant("WhatsApp", "Mom")); Assert.False(s.IsImportant("WhatsApp", "Office"));
@@ -78,5 +78,25 @@ public class SettingsTests : IDisposable
     {
         var s = Settings.Load(At("e.json"));
         Assert.True(s.Enabled && s.Otp && s.Apps.IsOn("Anything") && s.ChatOn("Anything", "Anyone"));
+    }
+
+    [Fact]
+    public void OnlyTheChatsTheUserChose()
+    {
+        var s = Settings.Load(At("n.json"));
+        s.Typed["WhatsApp"] = "family, Project team";
+        s.SetImportant("WhatsApp", "Mom", true);
+        Assert.True(s.ChatOn("WhatsApp", "Old friends") && !s.IsChosen("WhatsApp", "Old friends")); // every chat is still read
+        Assert.True(s.IsChosen("WhatsApp", "Mom"));
+        s.ChatRule("WhatsApp").Default = false;
+        s.ChatRule("WhatsApp").Set("Office", true);
+        s.Save();
+
+        s = Settings.Load(At("n.json"));
+        foreach (var chat in new[] { "Family \u2764\uFE0F", "My family group", "PROJECT TEAM", "Office", "Mom" })
+            Assert.True(s.ChatOn("WhatsApp", chat) && s.IsChosen("WhatsApp", chat), chat);
+        foreach (var chat in new[] { "Project", "Families", "Old friends", "" })
+            Assert.False(s.ChatOn("WhatsApp", chat) || s.IsChosen("WhatsApp", chat), chat);
+        Assert.True(s.ChatOn("Telegram", "Old friends"));
     }
 }

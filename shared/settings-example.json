@@ -2,7 +2,8 @@
   "app": "notification-reader",
   "version": 1,
   "settings": {
-    "otp": false, "headphones": true, "nameOnly": true, "short": true, "noEmoji": true, "quiet": true, "remind": true, "catchUp": true,
+    "otp": false, "headphones": true, "nameOnly": true, "short": true, "noEmoji": true, "skipGroups": true, "quiet": true,
+    "remind": true, "catchUp": true,
     "quietStart": 1350, "quietEnd": 390, "speed": 125, "volume": 80
   },
   "apps": {"default": true, "on": [], "off": ["YouTube"]},

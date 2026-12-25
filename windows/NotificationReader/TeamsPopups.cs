@@ -22,16 +22,18 @@ sealed class TeamsPopups
     static readonly Regex InCall = new(@"\b(leave|hang up|stop (sharing|presenting))\b", NoCase);
     /// <summary>The time of a message, behind the name or below it.</summary>
     static readonly Regex Time = new(@"^now$|(^|\s+)(just now|[0-9]+ ?(s|sec|m|min|h|hr)s?( ago)?|[0-9]{1,2}[:.][0-9]{2}( ?[ap]\.?m\.?)?)$", NoCase);
+    /// <summary>Teams marks the name and the text of a message with the id of its chat.</summary>
+    static readonly Regex Part = new("notification-(?:toast-title|main-text)-(?<chat>.+)$");
     static readonly Regex OnlyEmoji = new("^(?:[\uD83C-\uD83E][\uDC00-\uDFFF]|[\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D])+$");
 
     /// <summary>What each pop-up said at the last look.</summary>
-    readonly Dictionary<IntPtr, List<string>> before = new();
+    readonly Dictionary<IntPtr, Dictionary<string, List<string>>> before = new();
     bool busy;
 
-    /// <summary>The messages that are new since the last look: who each one is from, and what it says.</summary>
-    public async Task<List<(string Title, string Text)>> Look()
+    /// <summary>The messages that are new since the last look: the name of the chat, and what it says.</summary>
+    public async Task<List<(string Title, string Text, bool IsGroup)>> Look()
     {
-        var messages = new List<(string, string)>();
+        var messages = new List<(string, string, bool)>();
         if (busy) return messages;
         busy = true;
         try
@@ -40,13 +42,18 @@ sealed class TeamsPopups
             foreach (var closed in before.Keys.Except(open).ToList()) before.Remove(closed);
             foreach (var window in open)
             {
-                if (await Task.Run(() => Settled(window)) is not { } lines) continue;
+                if (await Task.Run(() => Settled(window)) is not { } now) continue;
                 before.TryGetValue(window, out var old);
                 // A pop-up without any text is still worth telling.
-                if (lines.Count == 0 && old == null) messages.Add(("", "new message"));
-                if (lines.Count > 0 || old == null) before[window] = lines;
-                var fresh = NewIn(old ?? new(), lines);
-                if (fresh.Count > 0) messages.Add(Split(fresh));
+                if (now.Count == 0 && old == null) messages.Add(("", "new message", false));
+                if (now.Count > 0 || old == null) before[window] = now;
+                foreach (var chat in now)
+                {
+                    var fresh = NewIn(old != null && old.TryGetValue(chat.Key, out var lines) ? lines : new(), chat.Value);
+                    if (fresh.Count == 0) continue;
+                    var (title, text) = Split(fresh);
+                    messages.Add((title, text, IsGroup(chat.Key)));
+                }
             }
         }
         finally { busy = false; }
@@ -64,19 +71,19 @@ sealed class TeamsPopups
     }
 
     /// <summary>
-    /// The lines of a pop-up, as soon as they stop changing: Teams fills it in while it appears.
+    /// What a pop-up says, as soon as it stops changing: Teams fills it in while it appears.
     /// Null when it went away or belongs to a running call.
     /// </summary>
-    static async Task<List<string>?> Settled(IntPtr window)
+    static async Task<Dictionary<string, List<string>>?> Settled(IntPtr window)
     {
-        List<string> last = new();
+        Dictionary<string, List<string>> last = new();
         for (var i = 0; i < 15; i++)
         {
-            List<string>? now;
-            try { now = Lines(AutomationElement.FromHandle(window)); }
+            Dictionary<string, List<string>>? now;
+            try { now = Chats(AutomationElement.FromHandle(window)); }
             catch (Exception e) when (e is ElementNotAvailableException or COMException or TimeoutException or InvalidOperationException) { now = null; }
             if (now == null) return null;
-            if (now.Count > 0 && now.SequenceEqual(last)) return now;
+            if (now.Count > 0 && Same(now, last)) return now;
             // It is closing. What was seen of it counts, but an empty one says nothing.
             if (!IsWindowVisible(window)) return last.Count > 0 ? last : null;
             last = now;
@@ -85,17 +92,46 @@ sealed class TeamsPopups
         return last;
     }
 
-    /// <summary>Null when it belongs to a running call.</summary>
-    static List<string>? Lines(AutomationElement window)
+    static bool Same(Dictionary<string, List<string>> a, Dictionary<string, List<string>> b) =>
+        a.Count == b.Count && a.All(chat => b.TryGetValue(chat.Key, out var lines) && lines.SequenceEqual(chat.Value));
+
+    /// <summary>
+    /// The lines of each chat in a pop-up, the name first. When Teams did not mark them, all lines are together
+    /// and there is no id. Null when it belongs to a running call.
+    /// </summary>
+    static Dictionary<string, List<string>>? Chats(AutomationElement window)
     {
         var all = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.RawViewCondition, AutomationElementMode = AutomationElementMode.None };
         all.Add(AutomationElement.NameProperty);
         all.Add(AutomationElement.ControlTypeProperty);
         all.Add(AutomationElement.BoundingRectangleProperty);
+        all.Add(AutomationElement.AutomationIdProperty);
+        var page = window.GetUpdatedCache(all);
         List<string> lines = new(), buttons = new();
-        Read(window.GetUpdatedCache(all), lines, buttons);
-        return buttons.Any(b => InCall.IsMatch(b)) ? null : lines.Where(l => l != App).ToList();
+        Read(page, lines, buttons);
+        if (buttons.Any(b => InCall.IsMatch(b))) return null;
+        var chats = new Dictionary<string, List<string>>();
+        Find(page);
+        if (chats.Count == 0 && lines.Where(l => l != App).ToList() is { Count: > 0 } rest) chats[""] = rest;
+        return chats;
+
+        void Find(AutomationElement parent)
+        {
+            foreach (AutomationElement e in parent.CachedChildren)
+            {
+                if (Part.Match(e.Cached.AutomationId ?? "") is not { Success: true } part) { Find(e); continue; }
+                var texts = new List<string>();
+                Read(e, texts, buttons);
+                if (texts.Count == 0) continue;
+                var id = part.Groups["chat"].Value;
+                if (!chats.TryGetValue(id, out var chat)) chats[id] = chat = new();
+                chat.Add(string.Join(" ", texts));
+            }
+        }
     }
+
+    /// <summary>Chats of two people have an id that ends in another way or, with someone from outside, starts with "uni01".</summary>
+    internal static bool IsGroup(string id) => id.EndsWith("@thread.v2", StringComparison.Ordinal) && !id.Contains(":uni01_");
 
     /// <summary>Collects the texts under an element, as lines. Buttons and boxes to type in are left out.</summary>
     static void Read(AutomationElement parent, List<string> lines, List<string> buttons)
@@ -117,8 +153,11 @@ sealed class TeamsPopups
         {
             var type = e.Cached.ControlType;
             var name = e.Cached.Name ?? "";
-            if (type == ControlType.Text || type == ControlType.Hyperlink) Add(Inline(e), e.Cached.BoundingRectangle);
-            else if (type == ControlType.Image) { if (OnlyEmoji.IsMatch(name)) Add(name, e.Cached.BoundingRectangle); }
+            var place = e.Cached.BoundingRectangle;
+            // Teams repeats the whole message in a tiny text that only screen readers see.
+            if (!place.IsEmpty && (place.Width < 5 || place.Height < 5)) continue;
+            if (type == ControlType.Text || type == ControlType.Hyperlink) Add(Inline(e), place);
+            else if (type == ControlType.Image) { if (OnlyEmoji.IsMatch(name)) Add(name, place); }
             else
             {
                 End();

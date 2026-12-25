@@ -1,8 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -38,6 +43,7 @@ public class WindowTests
         reader.Add(new Heard(DateTime.Today.AddHours(10), new Announcement("Gmail", "Your code", "", "482910", Hidden: true), null, false));
         reader.Add(new Heard(DateTime.Today.AddHours(11), new Announcement("Telegram", "Sita", "", string.Join(" ", new string[40]).Replace(" ", "are you coming tomorrow ")) { IsChat = true }, "the laptop was locked", true));
         var window = new MainWindow(settings, speaker, reader) { ShowInTaskbar = false };
+        window.FindApps = () => Task.FromResult(new Dictionary<string, bool> { ["WhatsApp"] = true, ["Telegram"] = true, ["Calculator"] = false, ["Spotify"] = false, ["Notepad"] = false });
         window.Open();
         foreach (var dark in new[] { false, true })
         {
@@ -59,13 +65,42 @@ public class WindowTests
         window.ShowMain();
         Save(window, "windows-only-main");
         window.ShowPage("Apps and chats");
+        Assert.True(settings.Seen.ContainsKey("Telegram")); // it sent something before, says Windows
         Save(window, "windows-only");
+        settings.ChatRule("WhatsApp").Default = false;
+        settings.Typed["WhatsApp"] = "Family, Project team";
+        Find<TextBox>(window, "Find an app").Text = "what";
+        Click(window, "Choose chats in WhatsApp");
+        Save(window, "windows-only-chats");
+        Find<TextBox>(window, "Find an app").Text = "";
+        Click(window, "Show 3 more apps");
+        Find<CheckBox>(window, "Spotify").IsChecked = true;
+        Assert.True(settings.Apps.IsOn("Spotify"));
+        Find<CheckBox>(window, "Spotify").BringIntoView();
+        Save(window, "windows-only-all");
         window.ShowPage("What you hear");
         window.Width = window.MinWidth;
         window.Height = 700;
         Save(window, "windows-narrow");
         window.Hide();
         window.Dispatcher.InvokeShutdown();
+    }
+
+    static void Click(Window window, string name) => Find<Button>(window, name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    static T Find<T>(Window window, string name) where T : FrameworkElement
+    {
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        T? In(DependencyObject parent)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if ((child is T found && AutomationProperties.GetName(found) == name ? found : In(child)) is { } hit) return hit;
+            }
+            return null;
+        }
+        return In(window) ?? throw new Exception("not in the window: " + name);
     }
 
     static void Save(Window window, string name)

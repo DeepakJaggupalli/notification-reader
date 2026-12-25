@@ -31,5 +31,15 @@ public class TeamsTests
     public void TheFirstLineIsTheName(string lines, string title, string text) =>
         Assert.Equal((title, text), TeamsPopups.Split(Lines(lines)));
 
+    [Theory]
+    [InlineData("19:meeting_abc@thread.v2", true)]
+    [InlineData("19:abc@thread.v2", true)]
+    [InlineData("19:one_two@unq.gbl.spaces", false)]
+    [InlineData("19:uni01_abc@thread.v2", false)]
+    [InlineData("19:abc@thread.tacv2", false)] // a channel
+    [InlineData("48:notes", false)]
+    [InlineData("", false)]
+    public void Groups(string id, bool isGroup) => Assert.Equal(isGroup, TeamsPopups.IsGroup(id));
+
     static string[] Lines(string s) => s.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
 }

@@ -2,7 +2,7 @@
 
 Reads your notifications out loud, on an Android phone and on a Windows laptop.
 
-- Reads everything that arrives. Switch off any app or any chat you do not want, or skip messages with words such as "sale".
+- Reads everything that arrives, or only what you choose: apps, chats, groups and people. Messages with words such as "sale" can be skipped.
 - Hides OTPs and codes: you hear who sent it, but not the code.
 - Stays quiet when it should: silent mode, Do Not Disturb, calls, a locked laptop, quiet hours, or whenever no headphones are connected. You can also pause it for a while.
 - Give important people a star, or choose words such as your name. Those messages are read even in quiet times and, if you want, once more when they stay unread.
@@ -10,7 +10,7 @@ Reads your notifications out loud, on an Android phone and on a Windows laptop.
 - Talks naturally: the same chat is not named twice, "brb" becomes "be right back", and long messages can be kept short.
 - Everything stays on the device. The phone app has no internet permission, and the laptop app never uses the internet.
 
-Only on the phone: it says who is calling, you can answer a message by typing or speaking, group chats can be skipped, and shaking the phone stops the voice. There are buttons for the home screen and the quick settings.
+Only on the phone: it says who is calling, you can answer a message by typing or speaking, and shaking the phone stops the voice. There are buttons for the home screen and the quick settings.
 
 Only on the laptop: it also reads the pop-ups of Microsoft Teams, which are not normal Windows notifications. Ctrl + Alt + S stops the voice in any program, and Ctrl + Alt + R can read your notifications.
 
@@ -27,9 +27,14 @@ Get the files from the [latest release](https://github.com/DeepakJaggupalli/noti
 
 The phone app can also be installed by opening `notification-reader.apk` on the phone. In some countries, including India, Google Play Protect blocks apps that read notifications when they are downloaded this way, so the USB way is the reliable one.
 
-## Only a few apps
+## Choosing what is read
 
-Under **Apps and chats**, switch off **Read every app** and switch on the apps you want, for example WhatsApp, Microsoft Teams and Outlook. An app appears in that list after its first notification.
+Everything is under **Apps and chats**.
+
+- **Apps:** switch off **Read every app** and switch on the ones you want, for example WhatsApp, Microsoft Teams and Outlook. All installed apps are in the list.
+- **Chats, groups and people:** choose **Choose chats** below an app and switch off **Read every chat**. Then switch on the ones you want. On the laptop you can also type names such as "Family, Ravi, Project team" before the first message arrives.
+- **Groups:** **Skip group chats** leaves them out, except the ones with a star. On the phone it is under **What you hear**. On the laptop it works for WhatsApp and Teams.
+- **Stars** are for the most important chats. They are read even in quiet times.
 
 ## Using both
 
