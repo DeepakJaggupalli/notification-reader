@@ -19,6 +19,7 @@ tap() {
   [ -n "$xy" ] || fail "not on screen: $1"
   adb shell input tap $xy; sleep 1.5
 }
+shown()    { for _ in $(seq 1 10); do screen | grep -F "$1" | grep -qF "$2" && return; sleep 1; done; return 1; }
 shot()     { adb exec-out screencap -p > "$SHOTS/$1.png"; }
 
 # On a slow virtual phone other apps can hang. Their message must not cover this app. Its own faults are found in the log.
@@ -125,9 +126,9 @@ adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
 sleep 3
 post "-S messaging --conversation Family --message 'Ravi:release check' r1 x"
 sleep 3
-adb shell input keyevent HOME; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 2
+adb shell input keyevent HOME; sleep 2; adb shell am start -W -n $PKG/.MainActivity >/dev/null
+shown 'Last notification: Shell' 'read aloud' || fail "the release app did not read the message"
 shot android-ready
-screen | grep -F 'Last notification: Shell' | grep -qF 'read aloud' || fail "the release app did not read the message"
 ok "release app read the message"
 never "release check" # message text is never written to the log
 
@@ -136,9 +137,8 @@ for engine in $(adb shell cmd package query-services --brief -a android.intent.a
   echo "switching off the voice: $engine"; adb shell pm disable-user --user 0 "$engine" >/dev/null
 done
 post "-S messaging --conversation Family --message 'Ravi:nobody hears this' r2 x"
-for _ in $(seq 1 10); do screen | grep -F 'Last notification' | grep -qF 'voice did not work' && break; sleep 1; done
+shown 'Last notification' 'voice did not work' || fail "the app does not say that the voice is missing"
 shot android-no-voice
-screen | grep -F 'Last notification' | grep -qF 'voice did not work' || fail "the app does not say that the voice is missing"
 ok "a missing voice is reported"
 [ -z "$(crashes)" ] || fail "the release build crashed"
 echo "ALL PHONE CHECKS PASSED"

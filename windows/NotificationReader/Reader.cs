@@ -41,6 +41,7 @@ public sealed class Reader : IDisposable
 
     void OnSession(object sender, SessionSwitchEventArgs e)
     {
+        Log.Write("SESSION " + e.Reason);
         if (e.Reason == SessionSwitchReason.SessionLock)
         {
             locked = true;

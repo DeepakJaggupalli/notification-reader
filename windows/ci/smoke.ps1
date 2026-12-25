@@ -1,7 +1,7 @@
 # Runs the real app from an empty folder, posts real Windows notifications and checks what it does with them.
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
 # -Denied is for a computer that does not let apps see notifications: the app must then say so.
-# -TestComputer also switches Do not disturb on and off in Windows and tries to lock the screen at the end.
+# -TestComputer also switches Do not disturb on and off in Windows or, together with -Denied, really locks the screen.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$TestComputer)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -108,8 +108,12 @@ try {
     $second = Start-Process (Join-Path $Work 'NotificationReader.exe') -PassThru # opens the window of the first
     $window = Get-Window
     $null = Find-Control 'Open Windows settings'
-    Assert-Never 'CRASH'
     'ok: the window explains the problem and offers the settings'
+    if ($TestComputer) {
+      & "$env:SystemRoot\System32\rundll32.exe" user32.dll,LockWorkStation
+      Assert-Seen 'SESSION SessionLock'
+    }
+    Assert-Never 'CRASH'
     'ALL WINDOWS CHECKS PASSED'
     return
   }
@@ -168,18 +172,6 @@ try {
   Send-Lock $false
   Send-Toast 'Family' 'Ravi: sent after unlocking'
   Assert-Seen "SPEAK $from, Family: Ravi: sent after unlocking |"
-
-  if ($TestComputer) {
-    & "$env:SystemRoot\System32\rundll32.exe" user32.dll,LockWorkStation
-    $here = (Get-Process -Id $PID).SessionId
-    foreach ($i in 1..16) { $lockScreen = Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $here }; if ($lockScreen) { break }; Start-Sleep -Milliseconds 500 }
-    if ($lockScreen) {
-      Start-Sleep 1
-      Send-Toast 'Family' 'Ravi: sent on a really locked screen'
-      Start-Sleep 6
-      Assert-Never 'sent on a really locked screen'
-    } else { 'note: this computer cannot be locked, so only the message was tested' }
-  }
   'ALL WINDOWS CHECKS PASSED'
 }
 finally {

@@ -99,7 +99,7 @@ jobs:
       matrix:
         include:
           - { os: windows-11-arm, args: -TestComputer }
-          - { os: windows-latest, args: -Denied } # Windows Server never lets apps see notifications
+          - { os: windows-latest, args: -Denied -TestComputer } # Windows Server never lets apps see notifications, but it can be locked
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
