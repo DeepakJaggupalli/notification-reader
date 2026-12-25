@@ -83,6 +83,6 @@ Open **SpeakThat! Settings**, **Filter Settings** and tap the button **Manage Ap
 - In the normal WhatsApp (not Business), this also skips messages that come within 30 seconds after another one. To hear them all, open **SpeakThat! Settings**, **Compatibility Settings** and switch off **Enable notification deduplication**. Messages you have not opened yet are then read again with every new one.
 - The voice reads the first 40 words. The rest of a long message is on the screen.
 - If you only hear "You have a new message" from Teams or Outlook, your company hides the text in notifications. Only the IT admin can change that.
-- If you hear "Sensitive notification content hidden", Android 15 or newer has hidden the message, because something in it looks like a code.
+- If you hear "Sensitive notification content hidden", Android 15 or newer has hidden the message, because something in it looks like a code. For the next hour, more hidden messages of the same app stay silent.
 - Music and videos stop while a message is read and go on afterwards. Shaking the phone stops the voice.
-- We tested the file on virtual phones with Android 14 and 16, with stand-ins for these apps. SpeakThat! is not our app, so its next versions can look different. The notice at the first start says that it may stop working when Google's new rules for developers begin in 2026 or 2027.
+- We tested the file on virtual phones with Android 14, 15, 16 and 17, with stand-ins for these apps. SpeakThat! is not our app, so its next versions can look different. The notice at the first start says that it may stop working when Google's new rules for developers begin in 2026 or 2027.
