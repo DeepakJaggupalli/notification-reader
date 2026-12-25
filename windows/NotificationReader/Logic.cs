@@ -86,6 +86,7 @@ public static class Logic
     {
         ["web.whatsapp.com"] = "WhatsApp", ["web.telegram.org"] = "Telegram", ["mail.google.com"] = "Gmail",
         ["chat.google.com"] = "Google Chat", ["calendar.google.com"] = "Google Calendar", ["teams.microsoft.com"] = "Microsoft Teams",
+        ["teams.cloud.microsoft"] = "Microsoft Teams", ["teams.live.com"] = "Microsoft Teams", ["outlook.cloud.microsoft"] = "Outlook",
         ["app.slack.com"] = "Slack", ["discord.com"] = "Discord", ["instagram.com"] = "Instagram",
         ["messenger.com"] = "Messenger", ["facebook.com"] = "Facebook", ["messages.google.com"] = "Messages",
         ["outlook.live.com"] = "Outlook", ["outlook.office.com"] = "Outlook", ["youtube.com"] = "YouTube",

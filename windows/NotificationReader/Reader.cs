@@ -21,7 +21,7 @@ public sealed class Heard(DateTime time, Announcement what, string? why, bool mi
     public bool Missed = missed;
 }
 
-/// <summary>Looks at the Windows notification centre every two seconds and reads what is new.</summary>
+/// <summary>Looks at the Windows notification centre every two seconds, and at the pop-ups of Teams every second, and reads what is new.</summary>
 public sealed class Reader : IDisposable
 {
     sealed record Note(uint Id, string App, string Title, string Text, bool IsChat);
@@ -30,7 +30,8 @@ public sealed class Reader : IDisposable
     readonly Speaker speaker;
     readonly Repeats repeats = new(TimeSpan.FromMinutes(10));
     /// <summary>Windows only reports changes to apps from its store, so this app has to look by itself.</summary>
-    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) }, teamsTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly TeamsPopups teams = new();
     /// <summary>Notifications already dealt with. Null until the first look.</summary>
     HashSet<uint>? known;
     /// <summary>The latest important message of each chat, to be read again if it is still there at that time.</summary>
@@ -59,9 +60,10 @@ public sealed class Reader : IDisposable
         this.speaker = speaker;
         SystemEvents.SessionSwitch += OnSession;
         timer.Tick += async (_, _) => await Look();
+        teamsTimer.Tick += async (_, _) => await LookAtTeams();
     }
 
-    public void Start() { timer.Start(); _ = Look(); }
+    public void Start() { timer.Start(); teamsTimer.Start(); _ = Look(); }
 
     void OnSession(object sender, SessionSwitchEventArgs e)
     {
@@ -99,6 +101,13 @@ public sealed class Reader : IDisposable
         }
         catch (Exception e) { SetProblem("Windows did not hand over the notifications. Trying again."); Log.Write("ERROR " + e.Message); }
         finally { busy = false; }
+    }
+
+    async Task LookAtTeams()
+    {
+        if (!settings.Apps.IsOn(TeamsPopups.App)) return;
+        try { foreach (var (title, text) in await teams.Look()) Arrived(new Note(0, TeamsPopups.App, Logic.ChatName(title), text, IsChat: true)); }
+        catch (Exception e) { Log.Write("ERROR " + e.Message); }
     }
 
     async Task<IReadOnlyList<UserNotification>?> Drawer()
@@ -305,5 +314,5 @@ public sealed class Reader : IDisposable
         return null;
     }
 
-    public void Dispose() { timer.Stop(); SystemEvents.SessionSwitch -= OnSession; }
+    public void Dispose() { timer.Stop(); teamsTimer.Stop(); SystemEvents.SessionSwitch -= OnSession; }
 }

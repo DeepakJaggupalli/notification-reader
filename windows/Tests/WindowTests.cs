@@ -54,6 +54,12 @@ public class WindowTests
             window.ShowPage(page);
             Save(window, "windows-" + page.Split(' ')[0].ToLowerInvariant());
         }
+        settings.Apps.Default = false;
+        foreach (var app in new[] { "WhatsApp", "Microsoft Teams", "Outlook" }) { settings.Remember(app, ""); settings.Apps.Set(app, true); }
+        window.ShowMain();
+        Save(window, "windows-only-main");
+        window.ShowPage("Apps and chats");
+        Save(window, "windows-only");
         window.ShowPage("What you hear");
         window.Width = window.MinWidth;
         window.Height = 700;

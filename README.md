@@ -12,7 +12,7 @@ Reads your notifications out loud, on an Android phone and on a Windows laptop.
 
 Only on the phone: it says who is calling, you can answer a message by typing or speaking, group chats can be skipped, and shaking the phone stops the voice. There are buttons for the home screen and the quick settings.
 
-Only on the laptop: Ctrl + Alt + S stops the voice in any program, and Ctrl + Alt + R can read your notifications.
+Only on the laptop: it also reads the pop-ups of Microsoft Teams, which are not normal Windows notifications. Ctrl + Alt + S stops the voice in any program, and Ctrl + Alt + R can read your notifications.
 
 It cannot work on an iPhone, because Apple does not let an app read other apps' notifications.
 
@@ -27,6 +27,10 @@ Get the files from the [latest release](https://github.com/DeepakJaggupalli/noti
 
 The phone app can also be installed by opening `notification-reader.apk` on the phone. In some countries, including India, Google Play Protect blocks apps that read notifications when they are downloaded this way, so the USB way is the reliable one.
 
+## Only a few apps
+
+Under **Apps and chats**, switch off **Read every app** and switch on the apps you want, for example WhatsApp, Microsoft Teams and Outlook. An app appears in that list after its first notification.
+
 ## Using both
 
 - If the same chat apps are on both devices, turn on **My laptop reads chat apps** on the phone, or **My phone reads chat apps** on the laptop. Messages are then not read twice.
@@ -38,6 +42,7 @@ The phone app can also be installed by opening `notification-reader.apk` on the 
 - Messages that Android 15 and newer hide from other apps because they look like codes.
 - Chats that are muted, and usually the chat that is open on the screen.
 - Ongoing items such as music players and downloads.
+- On the laptop: messages of an app that is not running, or whose notifications are switched off. Teams messages are read when their pop-up appears. **Read my notifications now** does not include them, because Teams does not keep them in the notification centre, but **Recent** does.
 
 ## For developers
 
@@ -48,6 +53,6 @@ The phone app can also be installed by opening `notification-reader.apk` on the 
 | `shared` | Rules both apps must follow. Both test suites run every case. |
 | `tools` | USB installer for the phone |
 
-GitHub Actions builds and tests everything on each push. The phone app runs on virtual phones with Android 10, 14 and 16, and the laptop app is tested with real Windows notifications. A release is published only when every check passes.
+GitHub Actions builds and tests everything on each push. The phone app runs on virtual phones with Android 10, 14 and 16, and the laptop app is tested with real Windows notifications and with a stand-in for Microsoft Teams. A release is published only when every check passes.
 
 The laptop app has two options for testing: `--log FILE` writes what it does to a file and shortens the wait for a reminder, and `--silent` plays no sound.

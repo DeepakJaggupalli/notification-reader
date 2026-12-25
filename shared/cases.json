@@ -125,6 +125,7 @@
   "origins": [
     {"app": "Google Chrome", "texts": ["Family", "Ravi: hi", "web.whatsapp.com"], "is": "WhatsApp", "left": ["Family", "Ravi: hi"]},
     {"app": "Microsoft Edge", "texts": ["New mail", "Hello", "mail.google.com"], "is": "Gmail", "left": ["New mail", "Hello"]},
+    {"app": "Microsoft Edge", "texts": ["Ravi", "hi", "teams.cloud.microsoft"], "is": "Microsoft Teams", "left": ["Ravi", "hi"]},
     {"app": "Google Chrome", "texts": ["Live now", "Match started", "www.example.in"], "is": "example.in", "left": ["Live now", "Match started"]},
     {"app": "Google Chrome", "texts": ["Download complete", "report.pdf"], "is": "Google Chrome", "left": ["Download complete", "report.pdf"]},
     {"app": "WhatsApp", "texts": ["Ravi", "example.com"], "is": "WhatsApp", "left": ["Ravi", "example.com"]}

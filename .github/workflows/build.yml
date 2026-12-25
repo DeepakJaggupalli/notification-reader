@@ -92,6 +92,9 @@ jobs:
       - run: Get-ChildItem out | Select-Object Name, Length
       - uses: actions/upload-artifact@v4
         with: { name: exe, path: out/NotificationReader.exe, retention-days: 7 }
+      - run: dotnet build windows/ci/FakeTeams -c Release -o fake
+      - uses: actions/upload-artifact@v4
+        with: { name: fake-teams, path: fake, retention-days: 7 }
 
   windows-live:
     needs: windows-app
@@ -99,14 +102,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-11-arm, args: -TestComputer }
-          - { os: windows-latest, args: -Denied -TestComputer } # Windows Server never lets apps see notifications, but it can be locked
+          - { os: windows-11-arm, args: -TestComputer -FakeTeams fake/FakeTeams.exe }
+          - { os: windows-latest, args: -Denied -TestComputer -FakeTeams fake/FakeTeams.exe } # Windows Server never lets apps see notifications, but it can be locked
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: exe, path: exe }
+      - uses: actions/download-artifact@v4
+        with: { name: fake-teams, path: fake }
       - name: Real notifications
         shell: powershell
         run: windows/ci/smoke.ps1 -Exe exe/NotificationReader.exe -Work clean ${{ matrix.args }}

@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+
+namespace NotificationReader;
+
+/// <summary>
+/// Microsoft Teams draws its own pop-ups and leaves nothing in the notification centre,
+/// so this reads them from the screen, the way a screen reader does.
+/// </summary>
+sealed class TeamsPopups
+{
+    public const string App = "Microsoft Teams";
+    const RegexOptions NoCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    /// <summary>A bar or a small window of a running call has one of these buttons. It is not a message.</summary>
+    static readonly Regex InCall = new(@"\b(leave|hang up|stop (sharing|presenting))\b", NoCase);
+    /// <summary>The time of a message, behind the name or below it.</summary>
+    static readonly Regex Time = new(@"^now$|(^|\s+)(just now|[0-9]+ ?(s|sec|m|min|h|hr)s?( ago)?|[0-9]{1,2}[:.][0-9]{2}( ?[ap]\.?m\.?)?)$", NoCase);
+    static readonly Regex OnlyEmoji = new("^(?:[\uD83C-\uD83E][\uDC00-\uDFFF]|[\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D])+$");
+
+    /// <summary>What each pop-up said at the last look.</summary>
+    readonly Dictionary<IntPtr, List<string>> before = new();
+    bool busy;
+
+    /// <summary>The messages that are new since the last look: who each one is from, and what it says.</summary>
+    public async Task<List<(string Title, string Text)>> Look()
+    {
+        var messages = new List<(string, string)>();
+        if (busy) return messages;
+        busy = true;
+        try
+        {
+            var open = Open();
+            foreach (var closed in before.Keys.Except(open).ToList()) before.Remove(closed);
+            foreach (var window in open)
+            {
+                if (await Task.Run(() => Settled(window)) is not { } lines) continue;
+                before.TryGetValue(window, out var old);
+                // A pop-up without any text is still worth telling.
+                if (lines.Count == 0 && old == null) messages.Add(("", "new message"));
+                if (lines.Count > 0 || old == null) before[window] = lines;
+                var fresh = NewIn(old ?? new(), lines);
+                if (fresh.Count > 0) messages.Add(Split(fresh));
+            }
+        }
+        finally { busy = false; }
+        return messages;
+    }
+
+    /// <summary>The pop-ups on the screen: Teams windows without a frame that stay on top and are not in the taskbar.</summary>
+    static List<IntPtr> Open()
+    {
+        const int style = -16, extraStyle = -20, frame = 0x00C00000, onTopAndNotInTaskbar = 0x88;
+        var open = new List<IntPtr>();
+        for (var h = IntPtr.Zero; (h = FindWindowEx(IntPtr.Zero, h, "TeamsWebView", null)) != IntPtr.Zero;)
+            if (IsWindowVisible(h) && (GetWindowLong(h, extraStyle) & onTopAndNotInTaskbar) == onTopAndNotInTaskbar && (GetWindowLong(h, style) & frame) == 0) open.Add(h);
+        return open;
+    }
+
+    /// <summary>
+    /// The lines of a pop-up, as soon as they stop changing: Teams fills it in while it appears.
+    /// Null when it went away or belongs to a running call.
+    /// </summary>
+    static async Task<List<string>?> Settled(IntPtr window)
+    {
+        List<string> last = new();
+        for (var i = 0; i < 15; i++)
+        {
+            List<string>? now;
+            try { now = Lines(AutomationElement.FromHandle(window)); }
+            catch (Exception e) when (e is ElementNotAvailableException or COMException or TimeoutException or InvalidOperationException) { now = null; }
+            if (now == null) return null;
+            if (now.Count > 0 && now.SequenceEqual(last)) return now;
+            // It is closing. What was seen of it counts, but an empty one says nothing.
+            if (!IsWindowVisible(window)) return last.Count > 0 ? last : null;
+            last = now;
+            await Task.Delay(200).ConfigureAwait(false);
+        }
+        return last;
+    }
+
+    /// <summary>Null when it belongs to a running call.</summary>
+    static List<string>? Lines(AutomationElement window)
+    {
+        var all = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.RawViewCondition, AutomationElementMode = AutomationElementMode.None };
+        all.Add(AutomationElement.NameProperty);
+        all.Add(AutomationElement.ControlTypeProperty);
+        all.Add(AutomationElement.BoundingRectangleProperty);
+        List<string> lines = new(), buttons = new();
+        Read(window.GetUpdatedCache(all), lines, buttons);
+        return buttons.Any(b => InCall.IsMatch(b)) ? null : lines.Where(l => l != App).ToList();
+    }
+
+    /// <summary>Collects the texts under an element, as lines. Buttons and boxes to type in are left out.</summary>
+    static void Read(AutomationElement parent, List<string> lines, List<string> buttons)
+    {
+        var line = "";
+        var bottom = double.NaN;
+        void End()
+        {
+            if (line.Trim() is { Length: > 0 } done) lines.Add(done);
+            (line, bottom) = ("", double.NaN);
+        }
+        void Add(string text, Rect place)
+        {
+            if (!place.IsEmpty && place.Top >= bottom - 2) End();
+            line = Join(line, text);
+            if (!place.IsEmpty) bottom = place.Bottom;
+        }
+        foreach (AutomationElement e in parent.CachedChildren)
+        {
+            var type = e.Cached.ControlType;
+            var name = e.Cached.Name ?? "";
+            if (type == ControlType.Text || type == ControlType.Hyperlink) Add(Inline(e), e.Cached.BoundingRectangle);
+            else if (type == ControlType.Image) { if (OnlyEmoji.IsMatch(name)) Add(name, e.Cached.BoundingRectangle); }
+            else
+            {
+                End();
+                if (type == ControlType.Edit) continue;
+                // A pop-up can be one large button with all the texts inside.
+                if (type == ControlType.Button && Texts(e) < 2) buttons.Add(name);
+                else Read(e, lines, buttons);
+            }
+        }
+        End();
+    }
+
+    static string Inline(AutomationElement e) =>
+        e.Cached.Name is { Length: > 0 } name ? name : e.CachedChildren.Cast<AutomationElement>().Aggregate("", (all, child) => Join(all, Inline(child)));
+
+    static int Texts(AutomationElement e) =>
+        e.CachedChildren.Cast<AutomationElement>().Sum(child => child.Cached.ControlType == ControlType.Text ? 1 : Texts(child));
+
+    static string Join(string a, string b) =>
+        a.Length > 0 && b.Length > 0 && char.IsLetterOrDigit(a[a.Length - 1]) && char.IsLetterOrDigit(b[0]) ? a + " " + b : a + b;
+
+    /// <summary>What was added to a pop-up that was already on the screen. It starts with who it is from.</summary>
+    internal static List<string> NewIn(IReadOnlyList<string> old, IReadOnlyList<string> now)
+    {
+        var rest = now.ToList();
+        foreach (var line in old) rest.Remove(line);
+        // The same person wrote again, or another person wrote the same.
+        if (rest.Count == 1 && now.Count > 1) return rest[0] == now[0] ? now.ToList() : new() { now[0], rest[0] };
+        return rest;
+    }
+
+    internal static (string Title, string Text) Split(IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 1) return ("", lines[0]);
+        var text = lines.Skip(lines.Count > 2 && Time.Replace(lines[1], "").Length == 0 ? 2 : 1);
+        return (Time.Replace(lines[0], ""), string.Join(". ", text));
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string? title);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int what);
+}

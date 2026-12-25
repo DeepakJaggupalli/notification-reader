@@ -123,7 +123,7 @@ public partial class MainWindow : Window
         var missed = reader.Missed.Count;
         Rename(recent, missed == 0 ? "Recent" : $"Recent ({missed} missed)");
         Rename(pause, reader.Paused ? "Go on reading" : "Pause");
-        apps.Text = !settings.Apps.Default ? "Only the apps you switched on are read"
+        apps.Text = !settings.Apps.Default ? (settings.Apps.On.Count == 0 ? "No app is read" : "Only " + string.Join(", ", settings.Apps.On))
             : settings.Apps.Off.Count == 0 ? "Every app is read"
             : "Not read: " + string.Join(", ", settings.Apps.Off);
         if (SubPage.Visibility == Visibility.Visible && SubTitle.Text == "Recent") DrawPage();

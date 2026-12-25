@@ -2,6 +2,7 @@ Reads your notifications out loud on your phone and laptop.
 
 **New in 1.2**
 
+- Reads the pop-ups of Microsoft Teams (laptop)
 - Says who is calling, for phone calls and for calls in apps such as WhatsApp (phone)
 - Stars for important chats, and words to listen for: read even in quiet times
 - Recent: hear a message again, catch up on what you missed, or answer it (answering is on the phone)

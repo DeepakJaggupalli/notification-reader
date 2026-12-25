@@ -2,7 +2,8 @@
 # Usage: smoke.ps1 -Exe NotificationReader.exe -Work FOLDER
 # -Denied is for a computer that does not let apps see notifications: the app must then say so.
 # -TestComputer also switches Do not disturb on and off in Windows and presses keys or, together with -Denied, really locks the screen.
-param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$TestComputer)
+# -FakeTeams is the stand-in for Microsoft Teams. Without it, pop-ups of Teams are left alone.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Work, [switch]$Denied, [switch]$TestComputer, [string]$FakeTeams)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
 $Work = (Resolve-Path $Work).Path
@@ -14,7 +15,8 @@ Remove-Item $log -ErrorAction SilentlyContinue
 # Choices a user could have made: only one app is read, its Office chat is switched off and its Mom chat has a star.
 # This also keeps real messages out of the log when the test runs on someone's own laptop.
 # Do not disturb is ignored at first, because some test computers start with it on.
-$settings = '{"app":"notification-reader","version":1,"settings":{"remind":true,"catchUp":true},"apps":{"default":false,"on":["Test Chat"],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"important":{"Test Chat":["Mom"]},"words":"urgent","skip":"big sale","laptop":{"quietDnd":false,"quietMic":false,"quietLocked":false,"readKey":true}}'
+$settings = '{"app":"notification-reader","version":1,"settings":{"remind":true,"catchUp":true},"apps":{"default":false,"on":["Test Chat"TEAMS],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"important":{"Test Chat":["Mom"]},"words":"urgent","skip":"big sale","laptop":{"quietDnd":false,"quietMic":false,"quietLocked":false,"readKey":true}}'
+$settings = $settings.Replace('TEAMS', $(if ($FakeTeams) { ',"Microsoft Teams"' }))
 [IO.File]::WriteAllText((Join-Path $Work 'NotificationReader.settings.json'), $settings)
 
 # Shares the file, because the app may write to it at the same moment.
@@ -127,6 +129,39 @@ function Set-DoNotDisturb($state) {
   throw "no Do not disturb switch found. On the screen: $(($names | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique) -join ' | ')"
 }
 
+# Teams shows its own pop-ups instead of Windows notifications.
+function Test-Teams {
+  $pages = Join-Path $Work 'teams'
+  New-Item -ItemType Directory -Force $pages | Out-Null
+  $script:teams = Start-Process $FakeTeams -ArgumentList "`"$pages`"" -PassThru
+  foreach ($i in 1..100) { if (Test-Path "$pages\ready.txt") { break }; Start-Sleep -Milliseconds 300 }
+  "stand-in for Teams: $(Get-Content "$pages\ready.txt" -Raw)"
+  function Show-Popup($who, $text) {
+    $top = '<div><img alt="Teams"><span>Microsoft Teams</span><button aria-label="More options">...</button><button aria-label="Close">x</button></div>'
+    $end = '<div><button aria-label="Like">Like</button><div role="textbox" contenteditable="true" aria-label="Quick reply">Type a quick reply</div></div>'
+    [IO.File]::WriteAllText("$pages\page.html", "$top<div><img alt=`"Picture of $who`"><div><b>$who</b> <span>10:32 AM</span></div><div>$text</div></div>$end")
+  }
+  function Hide-Popup { Remove-Item "$pages\page.html"; Start-Sleep 2 }
+  Show-Popup 'Ravi Kumar' 'are you <i>coming</i> to the meeting?'
+  Assert-Seen 'SPEAK Microsoft Teams, Ravi Kumar: are you coming to the meeting? |'
+  Show-Popup 'Ravi Kumar' 'bring your laptop' # while the first one is still there
+  Assert-Seen 'SPEAK bring your laptop |'
+  Hide-Popup
+  foreach ($i in 1..2) { Show-Popup 'Sita' 'ok'; Start-Sleep 3; Hide-Popup }
+  if ([regex]::Matches((Read-Log), 'SPEAK (Microsoft Teams, Sita: )?ok \|').Count -ne 2) { throw "two short messages were not read twice`n$(Read-Log)" }
+  'ok: the same words in a new pop-up are read again'
+  [IO.File]::WriteAllText("$pages\page.html", '<div><span>You are sharing your screen</span><button>Stop sharing</button></div>')
+  Start-Sleep 4
+  Assert-Never 'sharing your screen'
+  Hide-Popup
+  Assert-Never 'new message'
+  [IO.File]::WriteAllText("$pages\page.html", '<img alt="Picture"><button>Close</button>') # nothing to read in this one
+  Assert-Seen 'SPEAK Microsoft Teams: new message |'
+  Hide-Popup
+  foreach ($noise in 'quick reply', '10:32', 'More options', 'Like') { Assert-Never $noise }
+  Assert-Never 'ERROR'
+}
+
 $app = Start-Process (Join-Path $Work 'NotificationReader.exe') -ArgumentList '--tray', '--silent', '--log', "`"$log`"" -PassThru
 try {
   if ($Denied) {
@@ -135,6 +170,7 @@ try {
     $window = Get-Window
     $null = Find-Control 'Open Windows settings'
     'ok: the window explains the problem and offers the settings'
+    if ($FakeTeams) { Test-Teams }
     if ($TestComputer) {
       & "$env:SystemRoot\System32\rundll32.exe" user32.dll,LockWorkStation
       Assert-Seen 'SESSION SessionLock'
@@ -163,6 +199,8 @@ try {
   Assert-Never 'ERROR'
   Assert-Never 'CRASH'
   if ($app.HasExited) { throw 'the app stopped by itself' }
+
+  if ($FakeTeams) { Test-Teams }
 
   # Starting it again must not start a second reader.
   $second = Start-Process (Join-Path $Work 'NotificationReader.exe') -PassThru
@@ -248,6 +286,7 @@ try {
 }
 finally {
   if (-not $app.HasExited) { $app.Kill() }
+  if ($teams -and -not $teams.HasExited) { $teams.Kill() }
   # Take only the test notifications and the made-up app away again.
   foreach ($tag in $script:sent) { try { [Windows.UI.Notifications.ToastNotificationManager]::History.Remove($tag, 'nr-test', $id) } catch { } }
   Remove-Item $key -Recurse -ErrorAction SilentlyContinue
