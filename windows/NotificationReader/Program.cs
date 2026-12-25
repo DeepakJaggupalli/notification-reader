@@ -1,0 +1,99 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+
+namespace NotificationReader;
+
+/// <summary>
+/// Starts the app, keeps one copy running and shows the icon near the clock.
+/// --tray starts without a window. For testing: --log FILE writes what happens, --silent plays no sound.
+/// </summary>
+public static class Program
+{
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "NotificationReader";
+
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "NotificationReader.Show", out var first);
+        // Already running: show that window instead of starting a second reader.
+        if (!first) { show.Set(); return; }
+
+        var log = Array.IndexOf(args, "--log");
+        if (log >= 0 && log + 1 < args.Length) Log.To(Path.GetFullPath(args[log + 1]));
+
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            // Keep reading notifications, but do not hide that something went wrong.
+            Log.Write("CRASH " + e.Exception);
+            e.Handled = true;
+            MessageBox.Show("Something went wrong: " + e.Exception.Message, "Notification Reader");
+        };
+
+        var settings = Settings.Load();
+        using var speaker = new Speaker(args.Contains("--silent"));
+        using var reader = new Reader(settings, speaker);
+        var window = new MainWindow(settings, speaker, reader);
+        using var tray = new Tray(settings, speaker, reader, window, app);
+
+        ThreadPool.RegisterWaitForSingleObject(show, (_, _) => window.Dispatcher.BeginInvoke(new Action(window.Open)), null, -1, false);
+        reader.Start();
+        if (!args.Contains("--tray")) window.Open();
+        app.Run();
+    }
+
+    public static bool StartsWithWindows
+    {
+        get
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+            return k?.GetValue(RunName) is string s && s.StartsWith($"\"{Exe}\"", StringComparison.OrdinalIgnoreCase);
+        }
+        set
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) k.SetValue(RunName, $"\"{Exe}\" --tray"); else k.DeleteValue(RunName, false);
+        }
+    }
+
+    static string Exe => System.Reflection.Assembly.GetExecutingAssembly().Location;
+}
+
+/// <summary>The icon near the clock and its menu.</summary>
+sealed class Tray : IDisposable
+{
+    readonly Forms.NotifyIcon icon;
+
+    public Tray(Settings settings, Speaker speaker, Reader reader, MainWindow window, Application app)
+    {
+        var menu = new Forms.ContextMenuStrip();
+        var pause = new Forms.ToolStripMenuItem("Read notifications aloud", null, (_, _) => window.SetEnabled(!settings.Enabled));
+        menu.Items.Add("Open", null, (_, _) => window.Open());
+        menu.Items.Add(pause);
+        menu.Items.Add("Read my notifications now", null, async (_, _) => await reader.ReadDrawer());
+        menu.Items.Add("Stop talking", null, (_, _) => speaker.Stop());
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Exit", null, (_, _) => { speaker.Stop(); app.Shutdown(); });
+        menu.Opening += (_, _) => pause.Checked = settings.Enabled;
+
+        using var image = Application.GetResourceStream(new Uri("pack://application:,,,/NotificationReader;component/app.ico")).Stream;
+        icon = new Forms.NotifyIcon { Icon = new Icon(image, Forms.SystemInformation.SmallIconSize), Text = "Notification Reader", ContextMenuStrip = menu, Visible = true };
+        icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) window.Open(); };
+        window.Hidden += () =>
+        {
+            if (settings.TrayHintShown) return;
+            settings.TrayHintShown = true;
+            settings.Save();
+            icon.ShowBalloonTip(5000, "Notification Reader is still running", "Find it near the clock. Right-click it to exit.", Forms.ToolTipIcon.None);
+        };
+    }
+
+    public void Dispose() { icon.Visible = false; icon.Dispose(); }
+}

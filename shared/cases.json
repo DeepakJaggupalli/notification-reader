@@ -1,0 +1,86 @@
+{
+  "about": "Rules that the Android and Windows apps must both follow. Both test suites run every case.",
+  "codes": [
+    {"title": "", "text": "Your OTP is 482910. Do not share it", "chat": false, "hidden": true},
+    {"title": "", "text": "G-482910 is your verification code", "chat": false, "hidden": true},
+    {"title": "", "text": "WhatsApp code 123-456", "chat": false, "hidden": true},
+    {"title": "", "text": "Your code is 4 8 2 9 1 0", "chat": false, "hidden": true},
+    {"title": "482910 is your Instagram code", "text": "Tap to copy", "chat": false, "hidden": true},
+    {"title": "Google verification code", "text": "Use 482910 to sign in", "chat": false, "hidden": true},
+    {"title": "Ravi", "text": "482910", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "मेरा ओटीपी 482910 है", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "నా ఓటీపీ 482910", "chat": true, "hidden": true},
+    {"title": "Ravi", "text": "Dinner at 8, come fast", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "I paid 2500 for the shoes", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "5000", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "what is the wifi password", "chat": true, "hidden": false},
+    {"title": "Ravi", "text": "call me on 9876543210", "chat": true, "hidden": false},
+    {"title": "Code Club", "text": "I paid 2500 for the shoes", "chat": true, "hidden": false},
+    {"title": "Class of 2026", "text": "what is the code for the gate", "chat": true, "hidden": false},
+    {"title": "Shopping", "text": "Your order of 2500 is shipped", "chat": false, "hidden": false},
+    {"title": "Ravi", "text": "it was happening in 2019", "chat": true, "hidden": false}
+  ],
+  "quiet": [
+    {"now": 1380, "start": 1320, "end": 420, "quiet": true},
+    {"now": 360, "start": 1320, "end": 420, "quiet": true},
+    {"now": 420, "start": 1320, "end": 420, "quiet": false},
+    {"now": 720, "start": 1320, "end": 420, "quiet": false},
+    {"now": 840, "start": 780, "end": 900, "quiet": true},
+    {"now": 900, "start": 780, "end": 900, "quiet": false},
+    {"now": 600, "start": 600, "end": 600, "quiet": false}
+  ],
+  "names": [
+    ["Family (3 messages)", "Family"],
+    ["Family (12 new messages)", "Family"],
+    ["Cousins (Hyd)", "Cousins (Hyd)"],
+    ["  Ravi ", "Ravi"]
+  ],
+  "clean": [
+    ["see https://a.b/c?x=1 now", "see link now"],
+    ["one\n\n  two", "one two"],
+    ["*Sale* today _only_", "Sale today only"],
+    ["2*3 = 6", "2*3 = 6"],
+    ["haha 😂😂😂😂", "haha 😂"],
+    ["snake_case_name", "snake_case_name"]
+  ],
+  "sentences": [
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "hi", "say": "WhatsApp, Ravi: hi"},
+    {"app": "WhatsApp", "chat": "Family", "sender": "~ Ravi", "text": "see https://a.b/c", "say": "WhatsApp, Ravi in Family: see link"},
+    {"app": "WhatsApp", "chat": "Family ❤️🔥", "sender": "Ravi 😎", "text": "ok", "say": "WhatsApp, Ravi in Family: ok"},
+    {"app": "WhatsApp", "chat": "❤️", "sender": "❤️", "text": "ok", "say": "WhatsApp, ❤️: ok"},
+    {"app": "OneDrive", "chat": "Files are synced", "sender": "", "text": "All done", "say": "OneDrive, Files are synced: All done"},
+    {"app": "Gmail", "chat": "Gmail", "sender": "", "text": "2 new", "say": "Gmail: 2 new"},
+    {"app": "Armoury Crate", "chat": "", "sender": "", "text": "Update ready", "say": "Armoury Crate: Update ready"},
+    {"app": "", "chat": "", "sender": "", "text": "hello", "say": "Notification: hello"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "", "say": "WhatsApp, Ravi"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "hi", "nameOnly": true, "say": "WhatsApp, Ravi"},
+    {"app": "Messages", "chat": "SBI", "sender": "SBI", "text": "OTP 482910", "hidden": true, "say": "Messages, SBI: a code, not read aloud"},
+    {"app": "Instagram", "chat": "482910 is your code", "sender": "", "text": "Tap", "hidden": true, "nameOnly": true, "say": "Instagram: a code, not read aloud"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "నమస్తే", "voices": ["te-IN"], "say": "WhatsApp, Ravi: నమస్తే"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "నమస్తే", "say": "WhatsApp, Ravi: message in Telugu"},
+    {"app": "WhatsApp", "chat": "రవి", "sender": "రవి", "text": "hello", "say": "WhatsApp: hello"}
+  ],
+  "languages": [
+    ["నమస్తే", "te-IN"], ["ok नमस्ते", "hi-IN"], ["வணக்கம்", "ta-IN"], ["ನಮಸ್ಕಾರ", "kn-IN"],
+    ["നമസ്കാരം", "ml-IN"], ["নমস্কার", "bn-IN"], ["નમસ્તે", "gu-IN"], ["ਸਤ ਸ੍ਰੀ ਅਕਾਲ", "pa-IN"],
+    ["ନମସ୍କାର", "or-IN"], ["سلام", "ur-IN"], ["hello 😂", ""]
+  ],
+  "chatApps": [
+    ["WhatsApp", true], ["whatsapp business", true], ["Telegram Desktop", true], ["Phone Link", true],
+    ["Messages", true], ["Microsoft Teams", true], ["YouTube", false], ["OneDrive", false], ["", false]
+  ],
+  "origins": [
+    {"app": "Google Chrome", "texts": ["Family", "Ravi: hi", "web.whatsapp.com"], "is": "WhatsApp", "left": ["Family", "Ravi: hi"]},
+    {"app": "Microsoft Edge", "texts": ["New mail", "Hello", "mail.google.com"], "is": "Gmail", "left": ["New mail", "Hello"]},
+    {"app": "Google Chrome", "texts": ["Live now", "Match started", "www.example.in"], "is": "example.in", "left": ["Live now", "Match started"]},
+    {"app": "Google Chrome", "texts": ["Download complete", "report.pdf"], "is": "Google Chrome", "left": ["Download complete", "report.pdf"]},
+    {"app": "WhatsApp", "texts": ["Ravi", "example.com"], "is": "WhatsApp", "left": ["Ravi", "example.com"]}
+  ],
+  "rules": [
+    {"default": true, "on": [], "off": [], "name": "Family", "is": true},
+    {"default": true, "on": [], "off": ["Office"], "name": "Office", "is": false},
+    {"default": true, "on": [], "off": ["Office"], "name": "Family", "is": true},
+    {"default": false, "on": ["Family"], "off": [], "name": "Family", "is": true},
+    {"default": false, "on": ["Family"], "off": [], "name": "Office", "is": false}
+  ]
+}

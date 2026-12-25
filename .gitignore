@@ -1,4 +1,6 @@
 build/
 .gradle/
+bin/
+obj/
 local.properties
 *.p12

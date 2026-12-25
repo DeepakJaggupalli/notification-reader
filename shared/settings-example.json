@@ -1,0 +1,10 @@
+{
+  "app": "notification-reader",
+  "version": 1,
+  "settings": {"otp": false, "headphones": true, "nameOnly": true, "quiet": true, "quietStart": 1350, "quietEnd": 390, "speed": 125},
+  "apps": {"default": true, "on": [], "off": ["YouTube"]},
+  "chats": {
+    "WhatsApp": {"default": true, "on": [], "off": ["Office"]},
+    "Telegram": {"default": false, "on": ["Family", "రవి"], "off": []}
+  }
+}

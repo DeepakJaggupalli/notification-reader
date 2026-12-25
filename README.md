@@ -1,15 +1,46 @@
 # Notification Reader
 
-Reads everything in the notification drawer out loud. Switch off any app or chat you do not want.
+Reads your notifications out loud, on an Android phone and on a Windows laptop.
 
-- Android 10 or newer. A Windows version is planned.
-- Everything stays on the phone. The app does not ask for internet permission.
-- Built by GitHub Actions. Installers are on the Releases page.
+- Reads everything that arrives. Switch off any app or any chat you do not want.
+- Hides OTPs and codes: you hear who sent it, but not the code.
+- Stays quiet when it should: silent mode, calls, a locked laptop, quiet hours, or whenever no headphones are connected.
+- Speaks Hindi, Telugu, Tamil and other Indian languages when the device has a voice for them.
+- Everything stays on the device. The phone app has no internet permission, and the laptop app never uses the internet.
 
-## Install on the phone
-1. Open the latest release in the phone browser (signed in to GitHub) and download the APK.
-2. Open the app and tap **Allow notification access**.
-3. If Android says the setting is restricted: open the phone's App info page for Notification Reader, tap the three-dot menu, choose **Allow restricted settings**, then try again.
-4. That is all. To leave something out, tap **Choose apps and chats**.
+It cannot work on an iPhone, because Apple does not let an app read other apps' notifications.
 
-A chat appears in the list after its first notification arrives. Ongoing items such as music players and downloads are not read.
+## Install
+
+Get the files from the [latest release](https://github.com/DeepakJaggupalli/notification-reader/releases/latest).
+
+| Device | What to do |
+|---|---|
+| Laptop (Windows 10 or 11) | Download `NotificationReader.exe` and open it. If Windows warns you, choose **More info**, then **Run anyway**. |
+| Phone (Android 10 or newer) | Connect it to the laptop by USB, download `Install-on-phone.cmd` and open it. |
+
+The phone app can also be installed by opening `notification-reader.apk` on the phone. In some countries, including India, Google Play Protect blocks apps that read notifications when they are downloaded this way, so the USB way is the reliable one.
+
+## Using both
+
+- If the same chat apps are on both devices, turn on **My laptop reads chat apps** on the phone, or **My phone reads chat apps** on the laptop. Messages are then not read twice.
+- **Save settings** and **Load settings** copy your choices from one device to the other as a small file.
+
+## What it cannot read
+
+- Text that an app leaves out of its notification, such as "2 new messages".
+- Chats that are muted, and usually the chat that is open on the screen.
+- Ongoing items such as music players and downloads.
+
+## For developers
+
+| Folder | Contents |
+|---|---|
+| `android` | Phone app in Kotlin, without libraries |
+| `windows` | Laptop app in C# for .NET Framework 4.8, which is part of Windows |
+| `shared` | Rules both apps must follow. Both test suites run every case. |
+| `tools` | USB installer for the phone |
+
+GitHub Actions builds and tests everything on each push. The phone app runs on virtual phones with Android 10, 14 and 16, and the laptop app is tested with real Windows notifications. A release is published only when every check passes.
+
+The laptop app has two options for testing: `--log FILE` writes what it does to a file, and `--silent` plays no sound.
