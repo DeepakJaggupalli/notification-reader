@@ -38,6 +38,14 @@ class MainActivity : Activity() {
         restricted = button(col, "Blocked? Open App info, then the three-dot menu, Allow restricted settings") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
+        button(col, "Read my notifications now") {
+            val spoken = ReaderService.current?.readDrawer()
+            if (spoken == null || spoken == 0) Toast.makeText(
+                this,
+                if (spoken == null) "Allow notification access first." else "Nothing to read right now.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
         button(col, "Choose apps and chats") { startActivity(Intent(this, AppsActivity::class.java)) }
 
         heading(col, "Privacy")
@@ -90,11 +98,11 @@ class MainActivity : Activity() {
         super.onResume()
         val ok = getSystemService(NotificationManager::class.java)
             .isNotificationListenerAccessGranted(ComponentName(this, ReaderService::class.java))
-        val apps = store.set(Store.APPS).size
+        val off = store.set(Store.OFF).size
         status.text = when {
             !ok -> "Notification access is needed before anything can be read."
-            apps == 0 -> "Ready. Now choose at least one app."
-            else -> "Ready. Reading from $apps app${if (apps == 1) "" else "s"}."
+            off == 0 -> "Ready. Reading everything in your notification drawer."
+            else -> "Ready. Reading every app except $off you switched off."
         }
         allow.visibility = if (ok) View.GONE else View.VISIBLE
         restricted.visibility = allow.visibility

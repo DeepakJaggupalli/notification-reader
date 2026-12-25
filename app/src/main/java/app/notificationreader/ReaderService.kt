@@ -38,42 +38,56 @@ class ReaderService : NotificationListenerService() {
 
     fun stopSpeaking() = speaker.stop()
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) {
+    override fun onNotificationPosted(sbn: StatusBarNotification) { handle(sbn, false) }
+
+    /** Reads what is in the drawer now. The user asked, so quiet rules do not apply. */
+    fun readDrawer(): Int {
+        speaker.stop()
+        val now = try { activeNotifications } catch (e: RuntimeException) { null }
+        return now.orEmpty().sortedBy { it.postTime }.sumOf { handle(it, true) }
+    }
+
+    /** Returns how many sentences were spoken. */
+    private fun handle(sbn: StatusBarNotification, asked: Boolean): Int {
         val pkg = sbn.packageName
-        if (pkg == packageName || !store.appOn(pkg)) return
+        if (pkg == packageName || !store.appOn(pkg)) return 0
         val n = sbn.notification
         val skip = Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT or
             Notification.FLAG_FOREGROUND_SERVICE
-        if (n.flags and skip != 0) return
-        if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return
+        if (n.flags and skip != 0) return 0
+        if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return 0
 
         val x = n.extras
         val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val group = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty()
         val chat = Logic.chatName(group.ifBlank { title })
-        if (chat.isNotEmpty()) store.toggle("seen:$pkg", chat, true)
+        if (chat.isNotEmpty() && store.set("seen:$pkg").size < 300) store.toggle("seen:$pkg", chat, true)
 
         // Always work out what is new, so a skipped message is not read later.
-        val items = newItems(sbn, title)
-        if (items.isEmpty()) return
-        val reason = blockedBy(pkg, chat)
-        if (reason != null) { log("SKIP $reason"); return }
+        val items = newItems(sbn, title, asked)
+        if (items.isEmpty()) return 0
+        val reason = blockedBy(pkg, chat, asked)
+        if (reason != null) { log("SKIP $reason"); return 0 }
 
         val app = appName(pkg)
+        var spoken = 0
         for (item in items) {
             if (store.flag(Store.OTP, true) && Logic.looksLikeOtp(item.text)) { log("SKIP otp"); continue }
             val s = Logic.sentence(app, chat, item.sender, item.text, store.flag(Store.NAME_ONLY, false))
-            log("SPEAK $s -> ${speaker.say(s)}")
+            val ok = speaker.say(s)
+            if (ok) spoken++
+            log("${if (asked) "DRAWER" else "SPEAK"} $s -> $ok")
         }
+        return spoken
     }
 
-    private fun newItems(sbn: StatusBarNotification, title: String): List<Item> {
+    private fun newItems(sbn: StatusBarNotification, title: String, all: Boolean): List<Item> {
         val x = sbn.notification.extras
         @Suppress("DEPRECATION")
         val messages = x.getParcelableArray(Notification.EXTRA_MESSAGES)?.filterIsInstance<Bundle>()
         if (!messages.isNullOrEmpty()) {
             val since = lastTime[sbn.key] ?: connectedAt
-            val fresh = messages.filter { it.getLong("time") > since }
+            val fresh = messages.filter { all || it.getLong("time") > since }
             lastTime[sbn.key] = maxOf(since, messages.maxOf { it.getLong("time") })
             // A message without a sender is the user's own reply.
             return fresh.mapNotNull { m ->
@@ -84,8 +98,8 @@ class ReaderService : NotificationListenerService() {
         val text = (x.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: x.getCharSequence(Notification.EXTRA_TEXT))
             ?.toString().orEmpty()
         if (title.isBlank() && text.isBlank()) return emptyList()
-        if (sbn.postTime < connectedAt) return emptyList()
-        if (lastText.put(sbn.key, "$title\n$text") == "$title\n$text") return emptyList()
+        if (!all && sbn.postTime < connectedAt) return emptyList()
+        if (lastText.put(sbn.key, "$title\n$text") == "$title\n$text" && !all) return emptyList()
         return listOf(Item("", text))
     }
 
@@ -94,9 +108,10 @@ class ReaderService : NotificationListenerService() {
         // lastTime stays: messaging apps re-post old messages after a chat is opened.
     }
 
-    private fun blockedBy(pkg: String, chat: String): String? {
-        if (!store.enabled) return "off"
+    private fun blockedBy(pkg: String, chat: String, asked: Boolean): String? {
         if (!store.chatOn(pkg, chat)) return "chat-off"
+        if (asked) return null
+        if (!store.enabled) return "off"
         val audio = getSystemService(AudioManager::class.java)
         if (audio.mode != AudioManager.MODE_NORMAL) return "call"
         if (store.flag(Store.SILENT, true) && audio.ringerMode == AudioManager.RINGER_MODE_SILENT) return "silent"

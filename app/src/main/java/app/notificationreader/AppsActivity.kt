@@ -20,18 +20,18 @@ class AppsActivity : Activity() {
                 .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
                 .filter { it.first != packageName }
                 .distinctBy { it.first }
-                .sortedWith(compareBy({ !store.appOn(it.first) }, { it.second.lowercase() }))
+                .sortedWith(compareBy { it.second.lowercase() })
             runOnUiThread { if (!isDestroyed) show(apps) }
         }.start()
     }
 
     private fun show(apps: List<Pair<String, String>>) {
         col.removeAllViews()
-        note(col, "Switch on the apps you want to hear.")
+        note(col, "Every app is read aloud. Switch off the ones you do not want.")
         for ((pkg, name) in apps) {
             lateinit var chats: android.widget.Button
             switchRow(col, name, store.appOn(pkg)) {
-                store.toggle(Store.APPS, pkg, it)
+                store.toggle(Store.OFF, pkg, !it)
                 chats.visibility = if (it) android.view.View.VISIBLE else android.view.View.GONE
             }
             chats = button(col, "Choose chats in $name") {

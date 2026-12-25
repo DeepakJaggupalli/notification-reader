@@ -19,13 +19,14 @@ class Store(ctx: Context) {
     }
 
     val enabled get() = flag(ENABLED, true)
-    fun appOn(pkg: String) = pkg in set(APPS)
+    /** Every app is read unless the user switched it off. */
+    fun appOn(pkg: String) = pkg !in set(OFF)
     fun onlyChosen(pkg: String) = flag("only:$pkg", false)
     fun chatOn(pkg: String, chat: String) = !onlyChosen(pkg) || chat in set("on:$pkg")
 
     companion object {
         const val ENABLED = "enabled"
-        const val APPS = "apps"
+        const val OFF = "offApps"
         const val HEADPHONES = "headphones"
         const val SILENT = "silent"
         const val OTP = "otp"
