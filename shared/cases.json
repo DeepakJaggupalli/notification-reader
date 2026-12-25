@@ -58,7 +58,60 @@
     {"app": "Instagram", "chat": "482910 is your code", "sender": "", "text": "Tap", "hidden": true, "nameOnly": true, "say": "Instagram: a code, not read aloud"},
     {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "నమస్తే", "voices": ["te-IN"], "say": "WhatsApp, Ravi: నమస్తే"},
     {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "నమస్తే", "say": "WhatsApp, Ravi: message in Telugu"},
-    {"app": "WhatsApp", "chat": "రవి", "sender": "రవి", "text": "hello", "say": "WhatsApp: hello"}
+    {"app": "WhatsApp", "chat": "రవి", "sender": "రవి", "text": "hello", "say": "WhatsApp: hello"},
+
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "and milk", "isChat": true, "after": {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi"}, "say": "and milk"},
+    {"app": "WhatsApp", "chat": "Family", "sender": "Sita", "text": "ok", "isChat": true, "after": {"app": "WhatsApp", "chat": "Family", "sender": "Ravi"}, "say": "Sita: ok"},
+    {"app": "WhatsApp", "chat": "Office", "sender": "Ravi", "text": "ok", "isChat": true, "after": {"app": "WhatsApp", "chat": "Family", "sender": "Ravi"}, "say": "WhatsApp, Ravi in Office: ok"},
+    {"app": "Telegram", "chat": "Ravi", "sender": "Ravi", "text": "ok", "isChat": true, "after": {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi"}, "say": "Telegram, Ravi: ok"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "hi", "nameOnly": true, "isChat": true, "after": {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi"}, "say": "WhatsApp, Ravi"},
+    {"app": "Messages", "chat": "SBI", "sender": "SBI", "text": "OTP 482910", "hidden": true, "isChat": true, "after": {"app": "Messages", "chat": "SBI", "sender": "SBI"}, "say": "a code, not read aloud"},
+    {"app": "Gmail", "chat": "Invoice", "sender": "", "text": "Paid", "after": {"app": "Gmail", "chat": "Invoice", "sender": ""}, "say": "Gmail, Invoice: Paid"},
+
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "ok 👍🏽 done ❤️", "noEmoji": true, "say": "WhatsApp, Ravi: ok done"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "😂😂", "noEmoji": true, "say": "WhatsApp, Ravi: an emoji"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "The meeting is moved to Friday at ten in the morning. Please bring the signed papers. After that we will go through the budget together and then decide who does what in January", "short": true, "say": "WhatsApp, Ravi: The meeting is moved to Friday at ten in the morning. Please bring the signed papers, and more"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "we walked along the river and talked about the old days until it was dark and then took the last bus home with cold hands and a bag full of oranges from the garden of my aunt", "short": true, "say": "WhatsApp, Ravi: we walked along the river and talked about the old days until it was dark and then took the last bus home with cold hands and a bag full of oranges from the, and more"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "The meeting is moved to Friday at ten in the morning. Please bring the signed papers. After that we will go through the budget together and then decide who does what in January", "short": true, "asked": true, "say": "WhatsApp, Ravi: The meeting is moved to Friday at ten in the morning. Please bring the signed papers. After that we will go through the budget together and then decide who does what in January"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "Done. Thanks", "short": true, "say": "WhatsApp, Ravi: Done. Thanks"},
+
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "Brb, GN Reddy wants 500 gm sugar. BRB", "isChat": true, "saying": "brb = be right back\ngn = good night\ngm = good morning", "say": "WhatsApp, Ravi: be right back, GN Reddy wants 500 gm sugar. be right back"},
+    {"app": "WhatsApp", "chat": "Ravi", "sender": "Ravi", "text": "gm all, brbs", "isChat": true, "saying": "brb = be right back\ngm = good morning", "say": "WhatsApp, Ravi: good morning all, brbs"},
+    {"app": "WhatsApp", "chat": "Amma Jio", "sender": "Amma Jio", "text": "hi", "saying": "not a line\n = x\nAmma Jio = Mom", "say": "WhatsApp, Mom: hi"},
+    {"app": "WhatsApp", "chat": "GM Office", "sender": "", "text": "hi", "saying": "gm = good morning", "say": "WhatsApp, GM Office: hi"},
+    {"app": "News", "chat": "Cars", "sender": "", "text": "gm opens a plant", "saying": "gm = good morning", "say": "News, Cars: gm opens a plant"}
+  ],
+  "shortForms": [
+    "abt = about", "b4 = before", "bcoz = because", "bcz = because", "brb = be right back", "btw = by the way", "cuz = because",
+    "gm = good morning", "gn = good night", "gr8 = great", "hbd = happy birthday", "idk = I don't know", "lmk = let me know",
+    "msg = message", "nvm = never mind", "omw = on my way", "pls = please", "plz = please", "ppl = people", "sry = sorry",
+    "thx = thanks", "tmrw = tomorrow", "ttyl = talk to you later", "ty = thank you", "wbu = what about you", "wyd = what are you doing"
+  ],
+  "typed": [
+    ["urgent, Ravi ,, URGENT;mom", ["urgent", "Ravi", "mom"]], ["", []], [" , ", []], ["good morning\nsale", ["good morning", "sale"]]
+  ],
+  "words": [
+    {"text": "This is URGENT!", "words": ["urgent"], "has": true},
+    {"text": "the insurgent group", "words": ["urgent"], "has": false},
+    {"text": "Come home, Ravi", "words": ["mom", "ravi"], "has": true},
+    {"text": "50% off on shoes", "words": ["50% off"], "has": true},
+    {"text": "Good  morning", "words": ["good morning"], "has": false},
+    {"text": "hello", "words": [], "has": false}
+  ],
+  "queues": [
+    {"about": "four of one chat become one sentence", "short": true, "next": "WhatsApp, Family: 4 messages", "left": 1,
+      "queue": [["WhatsApp", "Family", "Ravi", "one"], ["WhatsApp", "Family", "Sita", "two"], ["Gmail", "", "", "Paid"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]},
+    {"about": "three are read", "short": true, "next": "WhatsApp, Ravi in Family: one", "left": 2,
+      "queue": [["WhatsApp", "Family", "Ravi", "one"], ["WhatsApp", "Family", "Sita", "two"], ["WhatsApp", "Family", "Ravi", "three"]]},
+    {"about": "only when messages are kept short", "short": false, "next": "WhatsApp, Ravi in Family: one", "left": 3,
+      "queue": [["WhatsApp", "Family", "Ravi", "one"], ["WhatsApp", "Family", "Sita", "two"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]},
+    {"about": "what the user asks for is read", "short": true, "asked": true, "next": "WhatsApp, Ravi in Family: one", "left": 3,
+      "queue": [["WhatsApp", "Family", "Ravi", "one"], ["WhatsApp", "Family", "Sita", "two"], ["WhatsApp", "Family", "Ravi", "three"], ["WhatsApp", "Family", "Ravi", "four"]]}
+  ],
+  "missed": [
+    {"apps": ["Gmail", "WhatsApp", "WhatsApp", "WhatsApp", "Gmail", "Telegram"], "say": "You missed 6 notifications: 3 from WhatsApp, 2 from Gmail and 1 from Telegram"},
+    {"apps": ["Gmail", "Gmail", "Gmail", "Gmail", "Gmail", "Gmail"], "say": "You missed 6 notifications from Gmail"},
+    {"apps": ["A", "B", "B", "C", "D", "E"], "say": "You missed 6 notifications: 2 from B, 1 from A, 1 from C and some from other apps"}
   ],
   "languages": [
     ["నమస్తే", "te-IN"], ["ok नमस्ते", "hi-IN"], ["வணக்கம்", "ta-IN"], ["ನಮಸ್ಕಾರ", "kn-IN"],

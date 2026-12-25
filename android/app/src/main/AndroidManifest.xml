@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Keeps the phone awake between two sentences. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -24,6 +26,8 @@
         </activity>
         <activity android:name=".AppsActivity" android:label="Apps" />
         <activity android:name=".ChatsActivity" android:label="Chats" />
+        <activity android:name=".RecentActivity" android:label="Recent" />
+        <activity android:name=".SettingsActivity" android:label="Settings" />
         <service
             android:name=".ReaderService"
             android:exported="true"
@@ -43,5 +47,21 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <service
+            android:name=".NowTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="Read now"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <receiver android:name=".Widget" android:exported="false" android:label="Read now">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />
+        </receiver>
     </application>
 </manifest>

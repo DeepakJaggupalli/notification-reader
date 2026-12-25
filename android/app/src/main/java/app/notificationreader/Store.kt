@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 
 /** All settings, kept only on this phone. Apps are stored by name so the laptop app can use the same file. */
 class Store(ctx: Context) {
@@ -29,6 +31,33 @@ class Store(ctx: Context) {
     val enabled get() = flag(ENABLED, true)
     fun appOn(app: String) = rule(APPS).isOn(app)
     fun chatOn(app: String, chat: String) = rule(CHATS + app).isOn(chat)
+    fun isImportant(app: String, chat: String) = chat in names(IMPORTANT + app)
+    fun setImportant(app: String, chat: String, v: Boolean) {
+        val now = names(IMPORTANT + app)
+        p.edit().putStringSet(IMPORTANT + app, if (v) now + chat else now - chat).apply()
+    }
+
+    /** Messages with one of these words are read even in quiet times. */
+    var words by text("words")
+    /** Messages with one of these words are not read. */
+    var skip by text("skip")
+    /** Lines such as "brb = be right back". */
+    var say by text("say", Logic.SHORT_FORMS)
+    /** The name of the chosen voice. Empty: the phone's own choice. */
+    var voice by text("voice")
+    /** What happened with the last notification, for the main screen. */
+    var last by text("last")
+
+    private fun text(key: String, default: String = "") = object : ReadWriteProperty<Store, String> {
+        override fun getValue(thisRef: Store, property: KProperty<*>) = p.getString(key, default) ?: default
+        override fun setValue(thisRef: Store, property: KProperty<*>, value: String) = p.edit().putString(key, value).apply()
+    }
+
+    /** Reading goes on by itself at this time. */
+    var pausedUntil: Long
+        get() = p.getLong("pausedUntil", 0)
+        set(v) = p.edit().putLong("pausedUntil", v).apply()
+    val paused get() = System.currentTimeMillis() < pausedUntil
 
     private var watcher: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
@@ -39,17 +68,16 @@ class Store(ctx: Context) {
         watcher?.let(p::registerOnSharedPreferenceChangeListener)
     }
 
-    var last: String
-        get() = p.getString("last", null).orEmpty()
-        set(v) = p.edit().putString("last", v).apply()
-
     /** Choices worth copying to the laptop. Which device speaks is left out on purpose. */
     fun export(): String {
-        val apps = p.all.keys.filter { it.startsWith(CHATS) }.map { it.removePrefix(CHATS).substringBeforeLast('.') }.toSet()
+        val keys = p.all.keys
+        val apps = keys.filter { it.startsWith(CHATS) }.map { it.removePrefix(CHATS).substringBeforeLast('.') }.toSet()
+        val starred = keys.filter { it.startsWith(IMPORTANT) }.map { it.removePrefix(IMPORTANT) }
         return Transfer.write(
             Transfer.Data(
                 FLAGS.associate { (k, d) -> k to flag(k, d) }, NUMBERS.associate { (k, d) -> k to number(k, d) },
-                rule(APPS), apps.associateWith { rule(CHATS + it) }
+                rule(APPS), apps.associateWith { rule(CHATS + it) }, starred.associateWith { names(IMPORTANT + it) },
+                mapOf("words" to words, "skip" to skip, "say" to say)
             )
         )
     }
@@ -64,32 +92,54 @@ class Store(ctx: Context) {
             setRule(CHATS + app, r)
             (r.on + r.off).forEach { remember(SEEN + app, it) }
         }
+        d.important.forEach { (app, chats) ->
+            p.edit().putStringSet(IMPORTANT + app, chats).apply()
+            chats.forEach { remember(SEEN + app, it) }
+        }
+        d.texts.forEach { (k, v) -> p.edit().putString(k, v).apply() }
     }
 
     companion object {
         const val ENABLED = "enabled"
         const val APPS = "apps"
         const val CHATS = "chats:"
+        const val IMPORTANT = "important:"
         const val SEEN = "seen:"
         const val SENDERS = "senders"
         const val HEADPHONES = "headphones"
         const val SILENT = "silent"
         const val OTP = "otp"
         const val NAME_ONLY = "nameOnly"
+        const val SHORT = "short"
+        const val NO_EMOJI = "noEmoji"
+        const val CALLS = "calls"
+        const val USING = "using"
+        const val SHAKE = "shake"
+        const val SKIP_GROUPS = "skipGroups"
+        const val REMIND = "remind"
+        const val CATCH_UP = "catchUp"
+        const val VOLUME = "volume"
         const val QUIET = "quiet"
         const val QUIET_START = "quietStart"
         const val QUIET_END = "quietEnd"
         const val SPEED = "speed"
         const val LEAVE_CHATS = "leaveChats"
-        val FLAGS = listOf(OTP to true, HEADPHONES to false, NAME_ONLY to false, QUIET to false)
-        val NUMBERS = listOf(QUIET_START to 22 * 60, QUIET_END to 7 * 60, SPEED to 100)
+        val FLAGS = listOf(
+            OTP to true, HEADPHONES to false, NAME_ONLY to false, SHORT to false, NO_EMOJI to false, QUIET to false,
+            REMIND to false, CATCH_UP to false
+        )
+        val NUMBERS = listOf(QUIET_START to 22 * 60, QUIET_END to 7 * 60, SPEED to 100, VOLUME to 100)
+        /** The smallest and the largest value that makes sense. */
+        fun range(number: String) = when (number) { SPEED -> 50..200; VOLUME -> 10..100; else -> 0..1439 }
     }
 }
 
 /** The settings file shared by the phone and laptop apps. */
 object Transfer {
+    /** texts are the lists the user typed. A list the file does not have is not in it. */
     class Data(
-        val flags: Map<String, Boolean>, val numbers: Map<String, Int>, val apps: Rule, val chats: Map<String, Rule>
+        val flags: Map<String, Boolean>, val numbers: Map<String, Int>, val apps: Rule, val chats: Map<String, Rule>,
+        val important: Map<String, Set<String>>, val texts: Map<String, String>
     )
 
     fun write(d: Data): String {
@@ -98,8 +148,12 @@ object Transfer {
         d.numbers.forEach { (k, v) -> settings.put(k, v) }
         val chats = JSONObject()
         d.chats.toSortedMap().forEach { (k, v) -> chats.put(k, rule(v)) }
-        return JSONObject().put("app", "notification-reader").put("version", 1)
-            .put("settings", settings).put("apps", rule(d.apps)).put("chats", chats).toString(2)
+        val important = JSONObject()
+        d.important.toSortedMap().forEach { (k, v) -> important.put(k, JSONArray(v.sorted())) }
+        val o = JSONObject().put("app", "notification-reader").put("version", 1)
+            .put("settings", settings).put("apps", rule(d.apps)).put("chats", chats).put("important", important)
+        d.texts.forEach { (k, v) -> o.put(k, v) }
+        return o.toString(2)
     }
 
     fun read(json: String): Data {
@@ -107,13 +161,16 @@ object Transfer {
         require(o.optString("app") == "notification-reader") { "Not a Notification Reader file" }
         val s = o.getJSONObject("settings")
         val chats = o.optJSONObject("chats") ?: JSONObject()
+        val important = o.optJSONObject("important") ?: JSONObject()
         return Data(
             Store.FLAGS.associate { (k, d) -> k to s.optBoolean(k, d) },
             Store.NUMBERS.associate { (k, d) ->
-                k to s.optInt(k, d).coerceIn(if (k == Store.SPEED) 50..200 else 0..1439)
+                k to s.optInt(k, d).coerceIn(Store.range(k))
             },
             rule(o.optJSONObject("apps")),
-            chats.keys().asSequence().toList().associateWith { rule(chats.optJSONObject(it)) }
+            chats.keys().asSequence().toList().associateWith { rule(chats.optJSONObject(it)) },
+            important.keys().asSequence().toList().associateWith { names(important, it) },
+            listOf("words", "skip", "say").filter(o::has).associateWith(o::getString)
         )
     }
 

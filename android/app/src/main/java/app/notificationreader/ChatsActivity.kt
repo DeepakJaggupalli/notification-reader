@@ -1,6 +1,8 @@
 package app.notificationreader
 
 import android.os.Bundle
+import android.view.Gravity
+import android.widget.CheckBox
 import android.widget.LinearLayout
 
 class ChatsActivity : Page() {
@@ -32,7 +34,25 @@ class ChatsActivity : Page() {
             col.line("No chats yet. A chat appears here after its next notification.").setPadding(dp(4), dp(16), dp(4), 0)
             return
         }
+        col.line("Give important chats a star. They are read even in quiet times.").setPadding(dp(4), dp(16), dp(4), 0)
         val card = col.card("Chats that sent you something")
-        for (c in chats) card.toggle(c, rule.isOn(c)) { store.setRule(key, store.rule(key).with(c, it)) }
+        for (c in chats) {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            card.addView(row)
+            val star = CheckBox(this).apply {
+                setButtonDrawable(R.drawable.star)
+                contentDescription = "$c is important"
+                isChecked = store.isImportant(app, c)
+            }
+            row.addView(star, LinearLayout.LayoutParams(dp(48), dp(48)))
+            val read = row.toggle(c, rule.isOn(c)) {
+                store.setRule(key, store.rule(key).with(c, it))
+                if (!it) star.isChecked = false
+            }
+            star.setOnCheckedChangeListener { _, important ->
+                store.setImportant(app, c, important)
+                if (important) read.isChecked = true
+            }
+        }
     }
 }

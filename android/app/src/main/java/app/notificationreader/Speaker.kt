@@ -2,19 +2,29 @@ package app.notificationreader
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import java.util.Locale
 
+val Context.isTestBuild get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
 /** Message text is only ever logged in test builds. */
 fun Context.testLog(s: String) {
-    if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Log.i("NotifReader", s)
+    if (isTestBuild) Log.i("NotifReader", s)
 }
 
 /** Speaks announcements one after another with the phone's own voice. Use from the main thread. */
@@ -23,6 +33,8 @@ class Speaker(private val ctx: Context) {
 
     /** Called when the phone cannot say something. */
     var onNoVoice: (() -> Unit)? = null
+    /** Called when the phone is shaken while it speaks. */
+    var onShake: () -> Unit = ::stop
     private val main = Handler(Looper.getMainLooper())
     private val store = Store(ctx)
     private val audio = ctx.getSystemService(AudioManager::class.java)
@@ -35,12 +47,36 @@ class Speaker(private val ctx: Context) {
             // Another app took the sound. Only a call stops the reading, and it can take a moment to show.
             if (change < 0) for (ms in longArrayOf(100, 600, 2000)) main.postDelayed(::stopInCall, ms)
         }, main).build()
-    private val waiting = ArrayList<Announcement>()
-    /** What is now spoken with the voice of another language, by its number. */
-    private val foreign = HashMap<String, Announcement>()
+
+    /** Keeps the phone from falling asleep between two sentences. */
+    private val awake = ctx.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NotificationReader:speaking").apply { setReferenceCounted(false) }
+
+    private val queue = ArrayList<Announcement>()
+    /** What is spoken now, and the number the voice engine knows it by. */
+    private var now: Announcement? = null
+    private var number = 0
+    private var foreign = false
+    private val tooLong = Runnable { giveUp() }
+    /** What was spoken last, and when that ended. */
+    private var before: Announcement? = null
+    private var ended = 0L
+    val talking get() = now != null
+
+    private val sensors = ctx.getSystemService(SensorManager::class.java)
+    private val shake = Shake()
+    private val moves = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            if (!shake.moved(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime())) return
+            ctx.testLog("STOPPED by shaking")
+            onShake()
+        }
+        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+    }
+
+    private var voice: Voice? = null
+    private var restarted = false
     private var state = State.STARTING
-    private var pending = 0
-    private var count = 0
     private var tts = start()
 
     private fun start(): TextToSpeech {
@@ -49,74 +85,169 @@ class Speaker(private val ctx: Context) {
         return TextToSpeech(ctx.applicationContext) { status -> main.post { started(status) } }
     }
 
+    private fun restart() {
+        tts.shutdown()
+        tts = start()
+    }
+
     private fun started(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             state = State.FAILED
-            waiting.clear()
-            onNoVoice?.invoke()
+            val waiting = queue.isNotEmpty()
+            stop()
+            if (waiting) onNoVoice?.invoke()
             return
         }
         tts.setAudioAttributes(attrs)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { ctx.testLog("DONE $id"); main.post { finished(id) } }
+            override fun onDone(id: String?) { ctx.testLog("DONE $id"); main.post { finished(id, true) } }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) {
-                ctx.testLog("ERROR $id")
-                // Often a voice that is not downloaded yet. Then at least say who wrote, with the default voice.
-                main.post {
-                    val other = finished(id)
-                    if (other != null) speak(other, retry = false, otherVoices = false) else onNoVoice?.invoke()
-                }
-            }
+            override fun onError(id: String?) { ctx.testLog("ERROR $id"); main.post { finished(id, false) } }
         })
         state = State.READY
-        val now = waiting.toList()
-        waiting.clear()
-        now.forEach { speak(it, false) }
-    }
-
-    private fun finished(id: String?): Announcement? {
-        pending = maxOf(0, pending - 1)
-        if (pending == 0) audio.abandonAudioFocusRequest(focus)
-        return foreign.remove(id.orEmpty())
+        next()
     }
 
     fun say(a: Announcement) {
-        if (state == State.FAILED) tts = start()
-        if (state == State.READY) speak(a, true) else waiting.add(a)
+        awake.acquire(60_000)
+        val place = if (a.important) queue.indexOfFirst { !it.important } else -1
+        queue.add(if (place < 0) queue.size else place, a)
+        next()
     }
 
-    private fun speak(a: Announcement, retry: Boolean, otherVoices: Boolean = true) {
+    /** Says this at once, instead of everything that is waiting. */
+    fun interrupt(a: Announcement) {
+        stop()
+        say(a)
+    }
+
+    private fun next() {
+        if (now != null) return
+        if (queue.isEmpty()) return rest()
+        when (state) {
+            State.STARTING -> {}
+            State.FAILED -> restart()
+            State.READY -> speak(Logic.next(queue, store.flag(Store.SHORT, false)))
+        }
+    }
+
+    /** otherVoices = false: only the phone's default voice, after the voice of another language failed. */
+    private fun speak(a: Announcement, otherVoices: Boolean = true) {
         fun canSpeak(tag: String) =
             otherVoices && tts.isLanguageAvailable(Locale.forLanguageTag(tag)) >= TextToSpeech.LANG_AVAILABLE
-        val text = Logic.sentence(a, ::canSpeak)
+        val silence = SystemClock.elapsedRealtime() - ended
+        val style = Style(store.flag(Store.SHORT, false), !store.flag(Store.NO_EMOJI, false), Logic.sayAs(store.say))
+        val text = Logic.sentence(a, before.takeIf { silence < 10_000 }, style, ::canSpeak)
         val tag = Logic.language(text)?.takeIf(::canSpeak)
-        if (tag != null) tts.language = Locale.forLanguageTag(tag)
-        else if (tts.setLanguage(Locale.getDefault()) < TextToSpeech.LANG_AVAILABLE) tts.language = Locale.US
-        tts.setSpeechRate(store.number(Store.SPEED, 100) / 100f)
+        val speed = store.number(Store.SPEED, 100)
+        val volume = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, store.number(Store.VOLUME, 100) / 100f) }
+        useVoice(tag)
+        tts.setSpeechRate(speed / 100f)
         audio.requestAudioFocus(focus)
-        val id = "n${count++}"
-        val ok = tts.speak(text, TextToSpeech.QUEUE_ADD, null, id) == TextToSpeech.SUCCESS
+        number++
+        // The notification makes its own sound first. Without this pause it would cover the first words.
+        val pause = silence > 1000 && !a.asked && !a.isCall
+        if (pause) tts.playSilentUtterance(900, TextToSpeech.QUEUE_FLUSH, null)
+        val queueing = if (pause) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+        val ok = tts.speak(text, queueing, volume, "n$number") == TextToSpeech.SUCCESS
         ctx.testLog("SPEAK $text -> $ok")
-        if (ok) { pending++; if (tag != null) foreign[id] = a; return }
-        // The voice engine stopped, for example because it was updated. Start it again once.
-        if (retry) { tts.shutdown(); waiting.add(a); tts = start() } else onNoVoice?.invoke()
+        if (ok) {
+            now = a
+            foreign = tag != null
+            restarted = false
+            listenForShaking(true)
+            val limit = 20_000L + text.length * 30_000L / speed
+            awake.acquire(limit + 5000)
+            main.postDelayed(tooLong, limit)
+        } else if (!restarted) {
+            // The voice engine stopped, for example because it was updated. Start it again once.
+            restarted = true
+            queue.add(0, a)
+            restart()
+        } else {
+            restarted = false
+            onNoVoice?.invoke()
+            next()
+        }
+    }
+
+    private fun useVoice(tag: String?) {
+        if (tag != null) {
+            tts.language = Locale.forLanguageTag(tag)
+            return
+        }
+        val chosen = store.voice
+        if (chosen.isNotEmpty()) {
+            if (voice?.name != chosen) voice = voices().firstOrNull { it.name == chosen }
+            if (voice != null && tts.setVoice(voice) == TextToSpeech.SUCCESS) return
+        }
+        if (tts.setLanguage(Locale.getDefault()) < TextToSpeech.LANG_AVAILABLE) tts.language = Locale.US
+    }
+
+    /** The voices of the phone's own language that work without internet, the phone's own country first. */
+    fun voices(): List<Voice> {
+        val own = Locale.getDefault()
+        val all = try { tts.voices } catch (e: Exception) { null } // some engines cannot answer this
+        return all.orEmpty().filter {
+            it.locale.language == own.language && !it.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+        }.sortedWith(compareBy({ it.locale.country != own.country }, { it.locale.country }, { it.name }))
+    }
+
+    /** The engine is done with this one. Answers about something older do not count. */
+    private fun finished(id: String?, ok: Boolean) {
+        val a = now ?: return
+        if (id != "n$number") return
+        now = null
+        main.removeCallbacks(tooLong)
+        // Often a voice that is not downloaded yet. Then at least say who wrote, with the default voice.
+        if (!ok && foreign) return speak(a, otherVoices = false)
+        if (!ok) onNoVoice?.invoke()
+        before = a
+        ended = SystemClock.elapsedRealtime()
+        next()
+    }
+
+    /** The engine did not answer for far too long. The next message must not wait for ever. */
+    private fun giveUp() {
+        tts.stop()
+        finished("n$number", true)
     }
 
     private fun stopInCall() {
-        if (pending == 0 || audio.mode == AudioManager.MODE_NORMAL) return
+        val a = now ?: return
+        // The name of a caller is said while it rings. The reader service stops that.
+        if (a.isCall || audio.mode == AudioManager.MODE_NORMAL) return
         ctx.testLog("STOPPED by a call")
         stop()
     }
 
     fun stop() {
-        waiting.clear()
-        foreign.clear()
+        queue.clear()
+        now = null
+        before = null
+        number++
+        main.removeCallbacks(tooLong)
         if (state == State.READY) tts.stop()
-        pending = 0
-        audio.abandonAudioFocusRequest(focus)
+        rest()
     }
 
-    fun close() { stop(); tts.shutdown() }
+    /** Nothing more to say: gives the sound back to the music and lets the phone sleep. */
+    private fun rest() {
+        audio.abandonAudioFocusRequest(focus)
+        listenForShaking(false)
+        awake.release()
+    }
+
+    private fun listenForShaking(on: Boolean) {
+        sensors.unregisterListener(moves)
+        if (!on || !store.flag(Store.SHAKE, false)) return
+        sensors.registerListener(moves, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return, SensorManager.SENSOR_DELAY_GAME, main)
+    }
+
+    fun close() {
+        stop()
+        tts.shutdown()
+    }
 }

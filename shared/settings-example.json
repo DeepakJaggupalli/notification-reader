@@ -1,10 +1,17 @@
 {
   "app": "notification-reader",
   "version": 1,
-  "settings": {"otp": false, "headphones": true, "nameOnly": true, "quiet": true, "quietStart": 1350, "quietEnd": 390, "speed": 125},
+  "settings": {
+    "otp": false, "headphones": true, "nameOnly": true, "short": true, "noEmoji": true, "quiet": true, "remind": true, "catchUp": true,
+    "quietStart": 1350, "quietEnd": 390, "speed": 125, "volume": 80
+  },
   "apps": {"default": true, "on": [], "off": ["YouTube"]},
   "chats": {
     "WhatsApp": {"default": true, "on": [], "off": ["Office"]},
     "Telegram": {"default": false, "on": ["Family", "రవి"], "off": []}
-  }
+  },
+  "important": {"WhatsApp": ["Family", "Mom"]},
+  "words": "urgent, Ravi",
+  "skip": "sale",
+  "say": "brb = be right back"
 }

@@ -1,14 +1,21 @@
 package app.notificationreader
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.view.Gravity
@@ -16,11 +23,14 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 /** The pieces every screen is built from, so they all look the same. */
 abstract class Page : Activity() {
@@ -42,7 +52,7 @@ abstract class Page : Activity() {
         if (back) bar.addView(ImageButton(this).apply {
             setImageResource(R.drawable.ic_back)
             contentDescription = "Back"
-            background = ripple(null)
+            background = ripple(null, null)
             setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
         bar.addView(TextView(this).apply {
@@ -90,6 +100,11 @@ abstract class Page : Activity() {
         this@line.addView(this)
     }
 
+    protected fun TextView.shorten(lines: Int) {
+        maxLines = lines
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
     protected fun LinearLayout.toggle(
         label: String, on: Boolean, note: String? = null, icon: Drawable? = null, change: (Boolean) -> Unit
     ): Switch = Switch(context).apply {
@@ -115,6 +130,80 @@ abstract class Page : Activity() {
         this@toggle.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
+    protected fun LinearLayout.flag(label: String, key: String, default: Boolean, note: String? = null) =
+        toggle(label, store.flag(key, default), note) { store.setFlag(key, it) }
+
+    /** A part of a card that can be tapped, to be filled with lines. */
+    protected fun LinearLayout.row(click: () -> Unit): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            background = ripple(null, ColorDrawable(Color.WHITE))
+            setOnClickListener { click() }
+        }
+        addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return row
+    }
+
+    /** A row with a name and what it does or is set to. Returns the second line. */
+    protected fun LinearLayout.row(name: String, note: String, click: () -> Unit): TextView {
+        val row = row(click)
+        row.line(name, muted = false).setPadding(0, dp(8), 0, 0)
+        return row.line(note).apply { setPadding(0, 0, 0, dp(8)) }
+    }
+
+    protected fun LinearLayout.slider(label: String, key: String, default: Int) {
+        val value = line("", muted = false)
+        fun show(v: Int) { value.text = "$label: $v%" }
+        show(store.number(key, default))
+        addView(SeekBar(context).apply {
+            min = Store.range(key).first
+            max = Store.range(key).last
+            progress = store.number(key, default)
+            contentDescription = label
+            minimumHeight = dp(48)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, v: Int, user: Boolean) {
+                    show(v)
+                    store.setNumber(key, v)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        })
+    }
+
+    /** A window to type something in. more adds to it, below the text box. */
+    protected fun ask(
+        title: String, note: String, text: String, hint: String, lines: Int = 1, ok: String = "Save",
+        more: LinearLayout.(EditText) -> Unit = {}, done: (String) -> Unit
+    ) {
+        val box = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = lines
+            maxLines = 8
+            this.hint = hint
+            setText(text)
+            setSelection(text.length)
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), 0, dp(20), 0)
+            addView(box)
+            more(box)
+        }
+        AlertDialog.Builder(this).setTitle(title).setMessage(note).setView(column)
+            .setPositiveButton(ok) { _, _ -> done(box.text.toString().trim()) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    protected fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    protected fun open(i: Intent) = try { startActivity(i) } catch (e: ActivityNotFoundException) {
+        toast("This phone does not have that page.")
+    }
+
     protected fun button(label: String, primary: Boolean = false, click: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
@@ -125,7 +214,7 @@ abstract class Page : Activity() {
         setTextColor(getColor(if (primary) R.color.on_accent else R.color.accent))
         background = ripple(
             if (primary) shape(getColor(R.color.accent), getColor(R.color.accent))
-            else shape(getColor(R.color.card), getColor(R.color.line))
+            else shape(getColor(R.color.card), getColor(R.color.line)), null
         )
         setOnClickListener { click() }
     }
@@ -135,10 +224,12 @@ abstract class Page : Activity() {
         return b
     }
 
-    protected fun LinearLayout.pair(a: View, b: View) {
+    /** Buttons next to each other, all equally wide. */
+    protected fun LinearLayout.beside(vararg views: View) {
         val row = LinearLayout(context)
-        row.addView(a, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(8) })
-        row.addView(b, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        for (v in views) row.addView(v, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply {
+            if (v !== views.last()) marginEnd = dp(8)
+        })
         action(row)
     }
 
@@ -148,6 +239,7 @@ abstract class Page : Activity() {
         cornerRadius = dp(12).toFloat()
     }
 
-    private fun ripple(content: Drawable?) =
-        RippleDrawable(ColorStateList.valueOf(getColor(R.color.muted) and 0x33FFFFFF), content, null)
+    /** The mask limits the effect to its shape when there is no content. */
+    private fun ripple(content: Drawable?, mask: Drawable?) =
+        RippleDrawable(ColorStateList.valueOf(getColor(R.color.muted) and 0x33FFFFFF), content, mask)
 }

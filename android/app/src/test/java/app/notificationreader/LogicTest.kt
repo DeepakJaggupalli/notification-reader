@@ -25,13 +25,54 @@ class LogicTest {
     @Test fun clean() = pairs("clean").forEach { assertEquals(it.getString(1), Logic.cleanText(it.getString(0))) }
     @Test fun languages() = pairs("languages").forEach { assertEquals(it.getString(1), Logic.language(it.getString(0)).orEmpty()) }
     @Test fun chatApps() = pairs("chatApps").forEach { assertEquals(it.getString(0), it.getBoolean(1), Logic.isChatApp(it.getString(0))) }
+    private fun announcement(o: JSONObject) = Announcement(
+        o.getString("app"), o.getString("chat"), o.getString("sender"), o.optString("text"),
+        o.optBoolean("nameOnly"), o.optBoolean("hidden"), o.optBoolean("isChat"), o.optBoolean("asked")
+    )
     @Test fun sentences() = objects("sentences").forEach {
-        val a = Announcement(
-            it.getString("app"), it.getString("chat"), it.getString("sender"), it.getString("text"),
-            it.optBoolean("nameOnly"), it.optBoolean("hidden")
-        )
         val voices = strings(it.optJSONArray("voices"))
-        assertEquals(it.getString("say"), Logic.sentence(a) { tag -> tag in voices })
+        val style = Style(it.optBoolean("short"), !it.optBoolean("noEmoji"), Logic.sayAs(it.optString("saying")))
+        val before = it.optJSONObject("after")?.let(::announcement)
+        assertEquals(it.getString("say"), Logic.sentence(announcement(it), before, style) { tag -> tag in voices })
+    }
+    @Test fun shortForms() = assertEquals(strings(cases.getJSONArray("shortForms")), Logic.SHORT_FORMS.lines())
+    @Test fun typedWords() = pairs("typed").forEach { assertEquals(strings(it.getJSONArray(1)), Logic.words(it.getString(0))) }
+    @Test fun words() = objects("words").forEach {
+        assertEquals(it.toString(), it.getBoolean("has"), Logic.hasWord(it.getString("text"), strings(it.getJSONArray("words"))))
+    }
+    @Test fun queues() = objects("queues").forEach {
+        val list = it.getJSONArray("queue")
+        val queue = (0 until list.length()).map { i -> strings(list.getJSONArray(i)) }.map { (app, chat, sender, text) ->
+            Announcement(app, chat, sender, text, isChat = app == "WhatsApp", asked = it.optBoolean("asked"))
+        }.toMutableList()
+        assertEquals(it.getString("about"), it.getString("next"), Logic.sentence(Logic.next(queue, it.getBoolean("short"))) { true })
+        assertEquals(it.getString("about"), it.getInt("left"), queue.size)
+    }
+    @Test fun missed() = objects("missed").forEach { assertEquals(it.getString("say"), Logic.missed(strings(it.getJSONArray("apps")))) }
+    @Test fun callers() {
+        assertEquals("Ravi", Logic.caller("Ravi", "Incoming voice call"))
+        assertEquals("Ravi", Logic.caller("Incoming call", "Ravi"))
+        assertEquals("Call Center", Logic.caller("Call Center", "Incoming call"))
+        assertEquals("", Logic.caller("Incoming call", "WhatsApp voice call"))
+        fun say(who: String, app: String = "") = Logic.sentence(Announcement(app, "", who, "", isCall = true)) { false }
+        assertEquals("Ravi is calling", say("Ravi 😎"))
+        assertEquals("Ravi is calling on WhatsApp", say("Ravi", "WhatsApp"))
+        assertEquals("A number ending in 0 1 0 0 is calling", say("+91 98765 40100"))
+        assertEquals("A number ending in 0 1 0 0 is calling", say("\u202A(555) 555-0100\u202C"))
+        assertEquals("Someone is calling", say(""))
+        assertEquals("Someone is calling", say("రవి"))
+    }
+    @Test fun shaking() {
+        fun shaken(vararg moves: Triple<Float, Float, Long>): Boolean {
+            val shake = Shake()
+            return moves.any { (x, z, time) -> shake.moved(x, 0f, z, time) }
+        }
+        val there = 25f
+        val back = -25f
+        assertTrue(shaken(Triple(there, 9.8f, 0), Triple(back, 9.8f, 100), Triple(there, 9.8f, 200), Triple(back, 9.8f, 300)))
+        assertFalse("too slow", shaken(Triple(there, 9.8f, 0), Triple(back, 9.8f, 600), Triple(there, 9.8f, 1200), Triple(back, 9.8f, 1800)))
+        assertFalse("steps", shaken(*Array(20) { Triple(if (it % 2 == 0) 3f else -3f, 26f, it * 200L) }))
+        assertFalse("too soft", shaken(*Array(20) { Triple(if (it % 2 == 0) 8f else -8f, 9.8f, it * 100L) }))
     }
     @Test fun rules() = objects("rules").forEach {
         val r = Rule(it.getBoolean("default"), strings(it.getJSONArray("on")).toSet(), strings(it.getJSONArray("off")).toSet())
@@ -55,13 +96,23 @@ class LogicTest {
     }
     @Test fun settingsFile() {
         val d = Transfer.read(File(shared, "settings-example.json").readText())
-        assertEquals(mapOf("otp" to false, "headphones" to true, "nameOnly" to true, "quiet" to true), d.flags)
-        assertEquals(mapOf("quietStart" to 1350, "quietEnd" to 390, "speed" to 125), d.numbers)
+        assertEquals(Store.FLAGS.associate { (key, default) -> key to !default }, d.flags) // the example changes every choice
+        assertEquals(mapOf("quietStart" to 1350, "quietEnd" to 390, "speed" to 125, "volume" to 80), d.numbers)
+        assertEquals(mapOf("WhatsApp" to setOf("Family", "Mom")), d.important)
+        assertEquals(mapOf("words" to "urgent, Ravi", "skip" to "sale", "say" to "brb = be right back"), d.texts)
         assertEquals(Rule(true, emptySet(), setOf("YouTube")), d.apps)
         assertEquals(Rule(false, setOf("Family", "రవి"), emptySet()), d.chats["Telegram"])
         val again = Transfer.read(Transfer.write(d))
         assertEquals(d.flags, again.flags); assertEquals(d.numbers, again.numbers)
         assertEquals(d.apps, again.apps); assertEquals(d.chats, again.chats)
+        assertEquals(d.important, again.important); assertEquals(d.texts, again.texts)
+    }
+    @Test fun oldSettingsFile() {
+        val d = Transfer.read("""{"app": "notification-reader", "version": 1, "settings": {"otp": false, "speed": 900}}""")
+        assertEquals(Store.FLAGS.toMap() + ("otp" to false), d.flags)
+        assertEquals(200, d.numbers["speed"])
+        assertEquals(100, d.numbers["volume"])
+        assertTrue("nothing the file does not have is changed", d.important.isEmpty() && d.texts.isEmpty() && d.chats.isEmpty())
     }
     @Test fun otherFilesAreRefused() {
         for (bad in listOf("", "hello", "{}", "[]", "{\"app\":\"other\",\"settings\":{}}"))
