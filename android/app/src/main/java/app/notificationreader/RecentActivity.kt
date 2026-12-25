@@ -6,7 +6,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.text.format.DateFormat
-import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -48,16 +49,24 @@ class RecentActivity : Page() {
 
         val card = col.card()
         for (h in recent) {
+            if (h !== recent.first()) card.addView(
+                View(this).apply { setBackgroundColor(getColor(R.color.line)) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1))
+            )
             val a = h.what
             val row = card.row { reader.readAgain(a) }
-            row.line(listOf(a.app, a.chat, a.sender).filter(String::isNotBlank).distinct().joinToString(" · ")).shorten(1)
-            row.line(if (a.hidden) "A code" else a.text.ifBlank { "No text" }, muted = false).shorten(3)
+            row.orientation = LinearLayout.HORIZONTAL
+            val lines = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(10)) }
+            row.addView(lines, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            fun line(s: String, most: Int, muted: Boolean = true) =
+                lines.line(s, muted).apply { shorten(most); setPadding(0, dp(1), 0, dp(1)) }
+            line(listOf(a.app, a.chat, a.sender).filter(String::isNotBlank).distinct().joinToString(" · "), 1)
+            line(if (a.hidden) "A code" else a.text.ifBlank { "No text" }, 3, muted = false)
             val time = DateFormat.getTimeFormat(this).format(Date(h.time))
-            val end = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            row.addView(end)
-            end.line(time + if (h.why == null) " · Read aloud" else " · Not read, because ${h.why}")
-                .layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-            if (h.reply != null) end.addView(button("Reply") { reply(reader, a, h.reply) })
+            line(time + if (h.why == null) " · Read aloud" else " · Not read, because ${h.why}", 2)
+            if (h.reply != null) row.addView(
+                button("Reply") { reply(reader, a, h.reply) },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) }
+            )
         }
         col.action(button("Clear this list") { reader.recent.clear(); show() })
     }

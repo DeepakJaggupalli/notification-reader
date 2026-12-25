@@ -172,6 +172,7 @@ screens() {
   adb emu gsm cancel 5550100 >/dev/null; sleep 3
   tap "Quiet times"
   shot android-quiet
+  tap "From 10:00"; shot android-time; back
   tap "Stay quiet while I am using"
   say Family "Ravi:you are busy"
   wait_for "SKIP you were using the phone"
@@ -216,9 +217,14 @@ screens() {
   more "DRAWER" "$before"
   adb shell cmd statusbar remove-tile $PKG/.NowTile
 
+  back
   adb shell cmd uimode night yes >/dev/null; sleep 1
   open MainActivity
   shot android-main-dark
+  tap "Recent"
+  shot android-recent-dark
+  tap "Reply"
+  shot android-reply-dark
   adb shell cmd uimode night no >/dev/null
 }
 
