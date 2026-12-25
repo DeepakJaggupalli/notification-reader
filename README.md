@@ -5,7 +5,7 @@ Reads your notifications out loud, on an Android phone and on a Windows laptop.
 - Reads everything that arrives. Switch off any app or any chat you do not want, or skip messages with words such as "sale".
 - Hides OTPs and codes: you hear who sent it, but not the code.
 - Stays quiet when it should: silent mode, Do Not Disturb, calls, a locked laptop, quiet hours, or whenever no headphones are connected. You can also pause it for a while.
-- Give important people a star, or choose words such as your name. Those messages are read even in quiet times, and once more if they stay unread.
+- Give important people a star, or choose words such as your name. Those messages are read even in quiet times and, if you want, once more when they stay unread.
 - Lists what came in lately, so you can hear it again or catch up on what you missed.
 - Talks naturally: the same chat is not named twice, "brb" becomes "be right back", and long messages can be kept short.
 - Everything stays on the device. The phone app has no internet permission, and the laptop app never uses the internet.

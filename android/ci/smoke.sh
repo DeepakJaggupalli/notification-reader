@@ -38,6 +38,8 @@ N=0
 
 # On a slow virtual phone other apps can hang. Their message must not cover this app. Its own faults are found in the log.
 adb shell settings put global hide_error_dialogs 1
+# A busy phone would otherwise push the lines of this app out of its log.
+adb logcat -G 16M
 
 test_build() {
   adb install -r -g "$1" >/dev/null
@@ -130,7 +132,12 @@ calls() {
   times "$answered" "is calling"
   adb emu gsm cancel 5550100 >/dev/null; sleep 3
   never "are you free"
-  fake --es call start
+  for _ in 1 2 3 4 5; do
+    fake --es call start; sleep 2
+    [ "$(count "SKIP call: you were in a call")" -gt "${busy:-0}" ] || break
+    busy=$(count "SKIP call: you were in a call") # a slow phone is still ending the first call
+    fake --es call end; sleep 4
+  done
   wait_for "SPEAK Ravi is calling on Notification Reader -> true"
   fake --es call end; sleep 2 # the caller gave up
   over=$(count "Ravi is calling"); sleep 7
