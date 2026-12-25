@@ -6,6 +6,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
 
@@ -15,8 +16,11 @@ class Calls(private val ctx: Context, private val speaker: Speaker) {
     private val audio = ctx.getSystemService(AudioManager::class.java)
     /** The notification of the call that rings now. */
     private var ringing: String? = null
+    private var since = 0L
     private var announcing = false
 
+    /** True from the first sign of a call. Android itself says so a moment later. No call rings for more than a minute. */
+    val isRinging get() = ringing != null && SystemClock.elapsedRealtime() - since < 60_000
     val inCall get() = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
 
     private fun isDialer(pkg: String) = pkg.contains("dialer") || pkg.contains("incallui") ||
@@ -37,6 +41,7 @@ class Calls(private val ctx: Context, private val speaker: Speaker) {
     fun isNew(sbn: StatusBarNotification): Boolean {
         if (sbn.key == ringing) return false
         ringing = sbn.key
+        since = SystemClock.elapsedRealtime()
         return true
     }
 

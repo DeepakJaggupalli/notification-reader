@@ -12,7 +12,7 @@ class AppsActivity : Page() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        col = page("Apps", back = true)
+        col = page("Apps and chats", back = true)
         col.line("Loading apps…")
         Thread {
             val pm = packageManager

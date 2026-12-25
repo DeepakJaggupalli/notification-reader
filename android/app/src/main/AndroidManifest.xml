@@ -24,7 +24,7 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
-        <activity android:name=".AppsActivity" android:label="Apps" />
+        <activity android:name=".AppsActivity" android:label="Apps and chats" />
         <activity android:name=".ChatsActivity" android:label="Chats" />
         <activity android:name=".RecentActivity" android:label="Recent" />
         <activity android:name=".SettingsActivity" android:label="Settings" />

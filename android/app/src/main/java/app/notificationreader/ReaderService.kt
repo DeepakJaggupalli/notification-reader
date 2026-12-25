@@ -63,7 +63,7 @@ class ReaderService : NotificationListenerService() {
         speaker = Speaker(this)
         calls = Calls(this, speaker)
         speaker.onShake = ::stopSpeaking
-        speaker.onNoVoice = { tell("not read, because this phone's voice did not work. Tap Test voice to check it.") }
+        speaker.onNoVoice = { tell("not read, because this phone's voice did not work. Open Voice below and tap Test voice.") }
         audio.registerAudioDeviceCallback(devices, main)
     }
 
@@ -316,7 +316,7 @@ class ReaderService : NotificationListenerService() {
     private fun notNow(important: Boolean = false, isCall: Boolean = false): String? {
         if (!store.enabled) return "reading is switched off"
         if (store.paused) return "you paused it"
-        if (if (isCall) calls.inCall else audio.mode != AudioManager.MODE_NORMAL) return "you were in a call"
+        if (if (isCall) calls.inCall else audio.mode != AudioManager.MODE_NORMAL || calls.isRinging) return "you were in a call"
         val headphones = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADPHONE_TYPES }
         if (store.flag(Store.HEADPHONES, false) && !headphones) return "no headphones were connected"
         if (important) return null

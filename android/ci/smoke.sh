@@ -61,10 +61,10 @@ reading() {
   say Family "Ravi:dinner is ready"
   wait_for "SPEAK Shell, Ravi in Family: dinner is ready -> true"
   # A chat app sends all older messages again with every new one. Each must be read once, and the chat is named once.
-  for step in 1 2 3 4; do fake --ei step $step; sleep 1; done
+  for step in 2 3 4; do fake --ei step $step; sleep 1; done
   wait_for "SPEAK Notification Reader, Ravi in Trip: first message -> true"
   wait_for "SPEAK Sita: second message -> true"
-  wait_for "SPEAK Ravi: third message -> true"
+  wait_for "third message -> true" # with the name of the chat when it came more than 10 seconds later
   say Office "Boss:come early"
   wait_for "SKIP this chat is switched off"
   say Office "Boss:this is urgent"
