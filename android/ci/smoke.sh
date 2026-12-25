@@ -33,6 +33,7 @@ tap() {
   adb shell input tap $xy; sleep 1.5
 }
 shown()    { for _ in $(seq 1 10); do screen | grep -F "$1" | grep -qF "$2" && return; sleep 1; done; return 1; }
+phone()    { for _ in $(seq 1 30); do adb shell dumpsys telephony.registry | grep -q "mCallState=$1" && break; sleep 0.5; done; sleep 2; } # 0: no call, 2: answered
 shot()     { adb exec-out screencap -p > "$SHOTS/$1.png"; }
 N=0
 
@@ -55,7 +56,11 @@ test_build() {
 XML
   adb logcat -c
   adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
-  wait_for "CONNECTED"
+  wait_for "CONNECTED" 120
+  # A phone that was just switched on can need a minute before its voice says the first words.
+  post "-S bigtext -t Morning m1 'good morning'"
+  wait_for "Morning: good morning -> true" 240
+  wait_for "DONE" 240
 }
 
 # What is spoken, what is skipped, and what is said later.
@@ -95,7 +100,8 @@ reading() {
   DND=no; if adb shell cmd notification set_dnd priority >/dev/null 2>&1; then DND=yes; fi
   echo "can switch Do Not Disturb: $DND"
   if [ $DND = yes ]; then
-    sleep 1
+    for _ in $(seq 1 20); do [ "$(adb shell settings get global zen_mode)" = 0 ] || break; sleep 0.5; done
+    sleep 2
     say Family "Ravi:late night joke"
     wait_for "SKIP Do Not Disturb was on"
     never "late night joke"
@@ -127,10 +133,10 @@ calls() {
   wait_for "SKIP you were in a call"
   shot android-call
   more "0 1 0 0 is calling" 1 # it is said again while it rings
-  adb shell input keyevent CALL; sleep 2 # answered
+  adb shell input keyevent CALL; phone 2
   answered=$(count "is calling"); sleep 7
   times "$answered" "is calling"
-  adb emu gsm cancel 5550100 >/dev/null; sleep 3
+  adb emu gsm cancel 5550100 >/dev/null; phone 0
   never "are you free"
   for _ in 1 2 3 4 5; do
     fake --es call start; sleep 2
@@ -177,7 +183,7 @@ screens() {
   adb emu gsm call 5550100 >/dev/null
   wait_for "SKIP call: callers are not announced"
   wait_for "STOPPED by a call"
-  adb emu gsm cancel 5550100 >/dev/null; sleep 3
+  adb emu gsm cancel 5550100 >/dev/null; phone 0
   tap "Quiet times"
   shot android-quiet
   tap "From 10:00"; shot android-time; back
@@ -247,11 +253,12 @@ release() {
   screen | grep -qF 'Allow notification access' || fail "the first screen does not ask for access"
   # The same command the USB installer uses.
   adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
-  sleep 3
-  say Family "Ravi:release check"
-  sleep 3
-  adb shell input keyevent HOME; sleep 2; open MainActivity
-  shown 'Last notification: Shell' 'read aloud' || fail "the release app did not read the message"
+  for try in 1 2 3; do # what comes before the app is connected is not new
+    sleep 3; say Family "Ravi:release check $try"; sleep 3
+    adb shell input keyevent HOME; sleep 2; open MainActivity
+    shown 'Last notification: Shell' 'read aloud' && break
+    [ $try -lt 3 ] || fail "the release app did not read the message"
+  done
   shot android-ready
   ok "release app read the message"
   never "release check" # message text is never written to the log
