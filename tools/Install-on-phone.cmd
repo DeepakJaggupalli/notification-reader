@@ -14,6 +14,7 @@ $app = 'app.notificationreader'
 $work = Join-Path (Split-Path $env:NR_SELF) 'phone-install-temp'
 $adb = Join-Path $work 'adb.exe'
 if ($env:NR_ADB) { $adb = $env:NR_ADB } # for testing
+$shared = [bool](Get-Process adb -ErrorAction SilentlyContinue) # another program is already using adb
 
 # adb writes normal progress to its error output, so errors are judged by the text and not by PowerShell.
 function Invoke-Adb { $ErrorActionPreference = 'Continue'; (& $adb @args 2>&1 | ForEach-Object { "$_" }) -join "`n" }
@@ -85,6 +86,6 @@ try {
 }
 catch { Write-Host ''; Write-Host "  $($_.Exception.Message)" -ForegroundColor Red }
 finally {
-  if (Test-Path $adb) { $null = Invoke-Adb kill-server; Start-Sleep 1 }
+  if ((Test-Path $adb) -and -not $shared) { $null = Invoke-Adb kill-server; Start-Sleep 1 }
   if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
 }

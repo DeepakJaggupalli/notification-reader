@@ -107,7 +107,7 @@ public partial class MainWindow : Window
 
         var voice = Card(Main, "Voice");
         var voices = new List<(string Name, string Id)> { ("Automatic voice", "") };
-        voices.AddRange(Speaker.Voices().Select(v => ($"{v.DisplayName} ({Language(v.Language)})", v.Id)));
+        voices.AddRange(Speaker.Voices().Select(v => ($"{v.DisplayName} ({LanguageOf(v.Language)})", v.Id)));
         voice.Children.Add(Pick("Voice", voices, settings.Voice, v => settings.Voice = v));
         var speed = Note(voice, $"Speed: {settings.Speed}%");
         var slider = new Slider { Minimum = 50, Maximum = 200, Value = settings.Speed, TickFrequency = 5, IsSnapToTickEnabled = true, SmallChange = 5, LargeChange = 25, Margin = new Thickness(0, 4, 0, 8) };
@@ -234,9 +234,7 @@ public partial class MainWindow : Window
     {
         if (title != null)
         {
-            var heading = new TextBlock { Text = title, Style = (Style)FindResource("Heading") };
-            AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
-            parent.Children.Add(heading);
+            parent.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("Heading") });
         }
         var panel = new StackPanel();
         parent.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = panel });
@@ -308,7 +306,7 @@ public partial class MainWindow : Window
         return box;
     }
 
-    static string Language(string tag)
+    static string LanguageOf(string tag)
     {
         try { return CultureInfo.GetCultureInfo(tag).EnglishName.Replace("(", "- ").Replace(")", ""); }
         catch (CultureNotFoundException) { return tag; }
