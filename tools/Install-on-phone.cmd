@@ -1,7 +1,8 @@
 @echo off
 title Notification Reader - install on phone
 set "NR_SELF=%~f0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ([IO.File]::ReadAllText($env:NR_SELF) -split ('#'+'PS#'),2)[1]"
+rem The full path is used because some laptops have lost the Windows folder from their PATH.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "iex ([IO.File]::ReadAllText($env:NR_SELF) -split ('#'+'PS#'),2)[1]"
 echo.
 if not defined NR_NO_PAUSE pause
 exit /b
