@@ -19,7 +19,7 @@ data class Announcement(
 )
 
 /** How the user wants things to be said. say holds words that are said in another way. */
-data class Style(val short: Boolean = false, val emojis: Boolean = true, val say: Map<String, String> = emptyMap())
+data class SpeechStyle(val short: Boolean = false, val emojis: Boolean = true, val say: Map<String, String> = emptyMap())
 
 /** An on/off choice for many names: a default, and a list of exceptions for each default. */
 data class Rule(
@@ -195,7 +195,7 @@ object Logic {
      * before is what was spoken just now: the same chat is not named again, nor the same person.
      */
     fun sentence(
-        a: Announcement, before: Announcement? = null, style: Style = Style(), canSpeak: (String) -> Boolean
+        a: Announcement, before: Announcement? = null, style: SpeechStyle = SpeechStyle(), canSpeak: (String) -> Boolean
     ): String {
         fun readable(s: String) = language(s)?.let(canSpeak) ?: true
         fun usable(s: String) = readable(s) && !(a.hidden && digits.containsMatchIn(s))

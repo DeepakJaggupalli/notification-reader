@@ -2,11 +2,17 @@
 
 Reads your notifications out loud, on an Android phone and on a Windows laptop.
 
-- Reads everything that arrives. Switch off any app or any chat you do not want.
+- Reads everything that arrives. Switch off any app or any chat you do not want, or skip messages with words such as "sale".
 - Hides OTPs and codes: you hear who sent it, but not the code.
-- Stays quiet when it should: silent mode, Do Not Disturb, calls, a locked laptop, quiet hours, or whenever no headphones are connected.
-- Speaks Hindi, Telugu, Tamil and other Indian languages when the device has a voice for them. Without that voice you hear who wrote, and in which language.
+- Stays quiet when it should: silent mode, Do Not Disturb, calls, a locked laptop, quiet hours, or whenever no headphones are connected. You can also pause it for a while.
+- Give important people a star, or choose words such as your name. Those messages are read even in quiet times, and once more if they stay unread.
+- Lists what came in lately, so you can hear it again or catch up on what you missed.
+- Talks naturally: the same chat is not named twice, "brb" becomes "be right back", and long messages can be kept short.
 - Everything stays on the device. The phone app has no internet permission, and the laptop app never uses the internet.
+
+Only on the phone: it says who is calling, you can answer a message by typing or speaking, group chats can be skipped, and shaking the phone stops the voice. There are buttons for the home screen and the quick settings.
+
+Only on the laptop: Ctrl + Alt + S stops the voice in any program, and Ctrl + Alt + R can read your notifications.
 
 It cannot work on an iPhone, because Apple does not let an app read other apps' notifications.
 
@@ -24,7 +30,7 @@ The phone app can also be installed by opening `notification-reader.apk` on the 
 ## Using both
 
 - If the same chat apps are on both devices, turn on **My laptop reads chat apps** on the phone, or **My phone reads chat apps** on the laptop. Messages are then not read twice.
-- **Save settings** and **Load settings** copy your choices from one device to the other as a small file.
+- **Save settings** and **Load settings**, under **Phone and laptop**, copy your choices from one device to the other as a small file.
 
 ## What it cannot read
 
@@ -44,4 +50,4 @@ The phone app can also be installed by opening `notification-reader.apk` on the 
 
 GitHub Actions builds and tests everything on each push. The phone app runs on virtual phones with Android 10, 14 and 16, and the laptop app is tested with real Windows notifications. A release is published only when every check passes.
 
-The laptop app has two options for testing: `--log FILE` writes what it does to a file, and `--silent` plays no sound.
+The laptop app has two options for testing: `--log FILE` writes what it does to a file and shortens the wait for a reminder, and `--silent` plays no sound.

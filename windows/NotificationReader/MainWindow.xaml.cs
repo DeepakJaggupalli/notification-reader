@@ -354,6 +354,7 @@ public partial class MainWindow : Window
         if (d.ShowDialog(this) != true) return;
         try { settings.Import(File.ReadAllText(d.FileName)); }
         catch (Exception) { Say("This is not a Notification Reader settings file. Nothing was changed."); return; }
+        Refresh();
         Say("Settings loaded.");
     }
 

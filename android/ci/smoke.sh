@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs on a virtual phone: posts real notifications and checks what is spoken and what is not.
-# Usage: smoke.sh DEBUG_APK RELEASE_APK
+# Usage: smoke.sh DEBUG_APK RELEASE_APK PART
+# The parts reading, calls, screens and release do not need each other, so each can run on a phone of its own.
 set -e
 PKG=app.notificationreader
 SHOTS=${SHOTS:-shots}; mkdir -p "$SHOTS"
@@ -38,10 +39,10 @@ N=0
 # On a slow virtual phone other apps can hang. Their message must not cover this app. Its own faults are found in the log.
 adb shell settings put global hide_error_dialogs 1
 
-echo "=== test build"
-adb install -r -g "$1" >/dev/null
-# Choices a user could have made.
-adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs; cat > shared_prefs/settings.xml'" <<'XML'
+test_build() {
+  adb install -r -g "$1" >/dev/null
+  # Choices a user could have made.
+  adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs; cat > shared_prefs/settings.xml'" <<'XML'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
   <set name="chats:Shell.off"><string>Office</string></set>
@@ -50,195 +51,209 @@ adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs; cat > shared_prefs/settings
   <boolean name="remind" value="true" /><boolean name="catchUp" value="true" /><boolean name="shake" value="true" />
 </map>
 XML
-adb logcat -c
-adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
-wait_for "CONNECTED"
+  adb logcat -c
+  adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
+  wait_for "CONNECTED"
+}
 
-say Family "Ravi:dinner is ready"
-wait_for "SPEAK Shell, Ravi in Family: dinner is ready -> true"
-# A chat app sends all older messages again with every new one. Each must be read once, and the chat is named once.
-for step in 1 2 3 4; do fake --ei step $step; sleep 1; done
-wait_for "SPEAK Notification Reader, Ravi in Trip: first message -> true"
-wait_for "SPEAK Sita: second message -> true"
-wait_for "SPEAK Ravi: third message -> true"
-say Office "Boss:come early"
-wait_for "SKIP this chat is switched off"
-say Office "Boss:this is urgent"
-wait_for "Boss in Office: this is urgent -> true"
-say Family "Shop:our big sale starts"
-wait_for "SKIP it has a word you skip"
-say Family "Bank:your OTP is 482910"
-wait_for "a code, not read aloud -> true"
-post "-S bigtext -t Battery a1 'charge now'"
-wait_for "SPEAK Shell, Battery: charge now -> true"
-post "-S bigtext -t Battery a2 'charge now'"
+# What is spoken, what is skipped, and what is said later.
+reading() {
+  say Family "Ravi:dinner is ready"
+  wait_for "SPEAK Shell, Ravi in Family: dinner is ready -> true"
+  # A chat app sends all older messages again with every new one. Each must be read once, and the chat is named once.
+  for step in 1 2 3 4; do fake --ei step $step; sleep 1; done
+  wait_for "SPEAK Notification Reader, Ravi in Trip: first message -> true"
+  wait_for "SPEAK Sita: second message -> true"
+  wait_for "SPEAK Ravi: third message -> true"
+  say Office "Boss:come early"
+  wait_for "SKIP this chat is switched off"
+  say Office "Boss:this is urgent"
+  wait_for "Boss in Office: this is urgent -> true"
+  say Family "Shop:our big sale starts"
+  wait_for "SKIP it has a word you skip"
+  say Family "Bank:your OTP is 482910"
+  wait_for "a code, not read aloud -> true"
+  post "-S bigtext -t Battery a1 'charge now'"
+  wait_for "SPEAK Shell, Battery: charge now -> true"
+  post "-S bigtext -t Battery a2 'charge now'"
 
-sleep 2
-times 1 "first message"
-times 1 "second message"
-times 1 "third message"
-times 1 "Battery: charge now"
-never "my own reply"
-never "from 1 chat"
-never "come early"
-never "our big sale"
-never "482910"
-wait_for "SPEAK Reminder, Shell, Boss in Office: this is urgent -> true" 90
+  sleep 2
+  times 1 "first message"
+  times 1 "second message"
+  times 1 "third message"
+  times 1 "Battery: charge now"
+  never "my own reply"
+  never "from 1 chat"
+  never "come early"
+  never "our big sale"
+  never "482910"
+  wait_for "SPEAK Reminder, Shell, Boss in Office: this is urgent -> true" 90
 
-# Android 10 cannot switch Do Not Disturb from a script, so that check starts with Android 11.
-DND=no; if adb shell cmd notification set_dnd priority >/dev/null 2>&1; then DND=yes; fi
-echo "can switch Do Not Disturb: $DND"
-if [ $DND = yes ]; then
-  sleep 1
-  say Family "Ravi:late night joke"
-  wait_for "SKIP Do Not Disturb was on"
-  never "late night joke"
-  say Mom "Mom:please call me"
-  wait_for "SPEAK Shell, Mom: please call me -> true"
-  adb shell cmd notification set_dnd off
-  wait_for "late night joke -> true" # what was missed
-fi
+  # Android 10 cannot switch Do Not Disturb from a script, so that check starts with Android 11.
+  DND=no; if adb shell cmd notification set_dnd priority >/dev/null 2>&1; then DND=yes; fi
+  echo "can switch Do Not Disturb: $DND"
+  if [ $DND = yes ]; then
+    sleep 1
+    say Family "Ravi:late night joke"
+    wait_for "SKIP Do Not Disturb was on"
+    never "late night joke"
+    say Mom "Mom:please call me"
+    wait_for "SPEAK Shell, Mom: please call me -> true"
+    adb shell cmd notification set_dnd off
+    wait_for "late night joke -> true" # what was missed
+    wait_for "SPEAK Reminder, Shell, Mom: please call me -> true" 90
+  fi
 
-wait_for "DONE" # the voice engine really played something to the end
-never "ERROR"
+  wait_for "DONE" # the voice engine really played something to the end
+  never "ERROR"
 
-# Shaking stops the voice, also when the app itself was never opened.
-story
-for _ in 1 2 3 4; do adb emu sensor set acceleration 26:0:9.8 >/dev/null; sleep 0.1; adb emu sensor set acceleration -26:0:9.8 >/dev/null; sleep 0.1; done
-adb emu sensor set acceleration 0:9.77:0.813 >/dev/null
-wait_for "STOPPED by shaking"
-[ $DND = no ] || wait_for "SPEAK Reminder, Shell, Mom: please call me -> true" 90
+  # Telugu must give a sound even when that voice was never downloaded and the phone is offline.
+  adb shell svc wifi disable; adb shell svc data disable; sleep 3
+  before=$(count DONE)
+  say Family "Sita:భోజనం సిద్ధం"
+  more DONE "$before"
+  log | grep -F "Sita in Family" || true
+  adb shell svc wifi enable; adb shell svc data enable
+}
 
-# Telugu must give a sound even when that voice was never downloaded and the phone is offline.
-adb shell svc wifi disable; adb shell svc data disable; sleep 3
-before=$(count DONE)
-say Family "Sita:భోజనం సిద్ధం"
-more DONE "$before"
-log | grep -F "Sita in Family" || true
-adb shell svc wifi enable; adb shell svc data enable
+# Callers, and stopping the voice.
+calls() {
+  story
+  adb emu gsm call 5550100 >/dev/null
+  wait_for "SPEAK A number ending in 0 1 0 0 is calling -> true"
+  say Family "Ravi:are you free"
+  wait_for "SKIP you were in a call"
+  shot android-call
+  more "0 1 0 0 is calling" 1 # it is said again while it rings
+  adb shell input keyevent CALL; sleep 2 # answered
+  answered=$(count "is calling"); sleep 7
+  times "$answered" "is calling"
+  adb emu gsm cancel 5550100 >/dev/null; sleep 3
+  never "are you free"
+  fake --es call start
+  wait_for "SPEAK Ravi is calling on Notification Reader -> true"
+  fake --es call end; sleep 7
+  times 1 "Ravi is calling"
 
-echo "=== calls"
-story
-adb emu gsm call 5550100 >/dev/null
-wait_for "SPEAK A number ending in 0 1 0 0 is calling -> true"
-say Family "Ravi:are you free"
-wait_for "SKIP you were in a call"
-shot android-call
-more "0 1 0 0 is calling" 1 # it is said again while it rings
-adb shell input keyevent CALL; sleep 2 # answered
-answered=$(count "is calling"); sleep 7
-times "$answered" "is calling"
-adb emu gsm cancel 5550100 >/dev/null; sleep 3
-never "are you free"
-fake --es call start
-wait_for "SPEAK Ravi is calling on Notification Reader -> true"
-fake --es call end; sleep 7
-times 1 "Ravi is calling"
+  # Shaking stops the voice, also when the app itself was never opened.
+  story
+  for _ in 1 2 3 4; do adb emu sensor set acceleration 26:0:9.8 >/dev/null; sleep 0.1; adb emu sensor set acceleration -26:0:9.8 >/dev/null; sleep 0.1; done
+  adb emu sensor set acceleration 0:9.77:0.813 >/dev/null
+  wait_for "STOPPED by shaking"
+}
 
-echo "=== screens"
-open MainActivity
-shot android-main
-before=$(count "DRAWER")
-tap "Read my notifications now"
-more "DRAWER" "$before"
-wait_for "are you free -> true" 240 # skipped before, read when asked
-tap "Stop talking"
-tap "Apps and chats"; sleep 2
-shot android-apps
-tap "Choose chats in Shell"
-screen | grep -qF 'text="Office' || fail "Office is missing from the chat list"
-tap "Family is important"
-shot android-chats
-back; back
-tap "What you hear"
-shot android-hear
-tap "Say who is calling"
-back
-story
-adb emu gsm call 5550100 >/dev/null
-wait_for "SKIP call: callers are not announced"
-wait_for "STOPPED by a call"
-adb emu gsm cancel 5550100 >/dev/null; sleep 3
-tap "Quiet times"
-shot android-quiet
-tap "Stay quiet while I am using"
-say Family "Ravi:you are busy"
-wait_for "SKIP you were using the phone"
-tap "Stay quiet while I am using"
-back
-tap "Voice"; sleep 2
-tap "Choose voice"
-shot android-voices
-shown 'The phone' 'own choice' || fail "the voices are not shown"
-tap "Done"
-shot android-voice
-back
-tap "Help and updates"
-shot android-help
-back
-tap "Pause"
-tap "30 minutes"
-say Family "Ravi:shall we go"
-wait_for "SKIP you paused it"
-shot android-paused
-tap "Go on reading"
-fake --ei step 5; sleep 2
-tap "Recent"
-shot android-recent
-tap "Read what I missed"
-wait_for "you are busy -> true"
-wait_for "shall we go -> true"
-tap "Reply"
-tap "On my way"
-shot android-reply
-tap "Send"
-wait_for "ANSWER On my way"
-back
+# Every page and every button.
+screens() {
+  say Office "Boss:come early"
+  say Family "Ravi:are you free"
+  wait_for "are you free -> true"
+  open MainActivity
+  shot android-main
+  tap "Read my notifications now"
+  wait_for "DRAWER"
+  more "are you free -> true" 1 # read again when asked
+  tap "Stop talking"
+  tap "Apps and chats"; sleep 2
+  shot android-apps
+  tap "Choose chats in Shell"
+  screen | grep -qF 'text="Office' || fail "Office is missing from the chat list"
+  tap "Family is important"
+  shot android-chats
+  tap "Family is important" # no star any more, so that the quiet times below count
+  back; back
+  tap "What you hear"
+  shot android-hear
+  tap "Say who is calling"
+  back
+  story
+  adb emu gsm call 5550100 >/dev/null
+  wait_for "SKIP call: callers are not announced"
+  wait_for "STOPPED by a call"
+  adb emu gsm cancel 5550100 >/dev/null; sleep 3
+  tap "Quiet times"
+  shot android-quiet
+  tap "Stay quiet while I am using"
+  say Family "Ravi:you are busy"
+  wait_for "SKIP you were using the phone"
+  tap "Stay quiet while I am using"
+  back
+  tap "Voice"; sleep 2
+  tap "Choose voice"
+  shot android-voices
+  shown 'The phone' 'own choice' || fail "the voices are not shown"
+  tap "Done"
+  shot android-voice
+  back
+  tap "Help and updates"
+  shot android-help
+  back
+  tap "Pause"
+  tap "30 minutes"
+  say Family "Ravi:shall we go"
+  wait_for "SKIP you paused it"
+  shot android-paused
+  tap "Go on reading"
+  fake --ei step 5; sleep 2
+  tap "Recent"
+  shot android-recent
+  tap "Read what I missed"
+  wait_for "you are busy -> true"
+  wait_for "shall we go -> true"
+  tap "Reply"
+  tap "On my way"
+  shot android-reply
+  tap "Send"
+  wait_for "ANSWER On my way"
+  back
 
-echo "=== other buttons"
-open FakeHome
-shot android-widget
-before=$(count "DRAWER"); tap "Read now"; more "DRAWER" "$before"
-tap "Stop"
-before=$(count "DRAWER")
-adb shell cmd statusbar add-tile $PKG/.NowTile; sleep 2
-adb shell cmd statusbar click-tile $PKG/.NowTile
-more "DRAWER" "$before"
-adb shell cmd statusbar remove-tile $PKG/.NowTile
+  open FakeHome
+  shot android-widget
+  before=$(count "DRAWER"); tap "Read now"; more "DRAWER" "$before"
+  tap "Stop"
+  before=$(count "DRAWER")
+  adb shell cmd statusbar add-tile $PKG/.NowTile; sleep 2
+  adb shell cmd statusbar click-tile $PKG/.NowTile
+  more "DRAWER" "$before"
+  adb shell cmd statusbar remove-tile $PKG/.NowTile
 
-adb shell cmd uimode night yes >/dev/null; sleep 1
-open MainActivity
-shot android-main-dark
-adb shell cmd uimode night no >/dev/null
-[ -z "$(crashes)" ] || fail "the test build crashed"
+  adb shell cmd uimode night yes >/dev/null; sleep 1
+  open MainActivity
+  shot android-main-dark
+  adb shell cmd uimode night no >/dev/null
+}
 
-echo "=== release build"
-adb uninstall $PKG >/dev/null
-adb install "$2" >/dev/null
-adb logcat -c
-if adb shell dumpsys package $PKG | grep -q 'android.permission.INTERNET'; then fail "the release app asks for internet"; fi
-ok "no internet permission"
-open MainActivity
-shot android-first-start
-screen | grep -qF 'Allow notification access' || fail "the first screen does not ask for access"
-# The same command the USB installer uses.
-adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
-sleep 3
-say Family "Ravi:release check"
-sleep 3
-adb shell input keyevent HOME; sleep 2; open MainActivity
-shown 'Last notification: Shell' 'read aloud' || fail "the release app did not read the message"
-shot android-ready
-ok "release app read the message"
-never "release check" # message text is never written to the log
+# The app that people install.
+release() {
+  adb install "$1" >/dev/null
+  adb logcat -c
+  if adb shell dumpsys package $PKG | grep -q 'android.permission.INTERNET'; then fail "the release app asks for internet"; fi
+  ok "no internet permission"
+  open MainActivity
+  shot android-first-start
+  screen | grep -qF 'Allow notification access' || fail "the first screen does not ask for access"
+  # The same command the USB installer uses.
+  adb shell cmd notification allow_listener $PKG/$PKG.ReaderService
+  sleep 3
+  say Family "Ravi:release check"
+  sleep 3
+  adb shell input keyevent HOME; sleep 2; open MainActivity
+  shown 'Last notification: Shell' 'read aloud' || fail "the release app did not read the message"
+  shot android-ready
+  ok "release app read the message"
+  never "release check" # message text is never written to the log
 
-# Without a working voice, the main screen says so.
-for engine in $(adb shell cmd package query-services --brief -a android.intent.action.TTS_SERVICE | tr -d '\r ' | grep / | cut -d/ -f1 | sort -u); do
-  echo "switching off the voice: $engine"; adb shell pm disable-user --user 0 "$engine" >/dev/null
-done
-say Family "Ravi:nobody hears this"
-shown 'Last notification' 'voice did not work' || fail "the app does not say that the voice is missing"
-shot android-no-voice
-ok "a missing voice is reported"
-[ -z "$(crashes)" ] || fail "the release build crashed"
-echo "ALL PHONE CHECKS PASSED"
+  # Without a working voice, the main screen says so.
+  for engine in $(adb shell cmd package query-services --brief -a android.intent.action.TTS_SERVICE | tr -d '\r ' | grep / | cut -d/ -f1 | sort -u); do
+    echo "switching off the voice: $engine"; adb shell pm disable-user --user 0 "$engine" >/dev/null
+  done
+  say Family "Ravi:nobody hears this"
+  shown 'Last notification' 'voice did not work' || fail "the app does not say that the voice is missing"
+  shot android-no-voice
+  ok "a missing voice is reported"
+}
+
+echo "=== $3"
+[ "$3" = release ] || test_build "$1"
+"$3" "$2"
+[ -z "$(crashes)" ] || fail "the app crashed"
+echo "ALL PHONE CHECKS PASSED: $3"

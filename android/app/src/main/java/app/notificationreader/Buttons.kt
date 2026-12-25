@@ -51,7 +51,10 @@ class NowTile : TileService() {
 
     override fun onClick() {
         val reader = ReaderService.current
-        if (reader?.talking == true) reader.stopSpeaking() else readNow(this)
+        if (reader?.talking == true) reader.stopSpeaking()
+        // Nobody should hear the messages of a phone they cannot unlock.
+        else if (isLocked) unlockAndRun { readNow(this) }
+        else readNow(this)
     }
 }
 

@@ -137,7 +137,7 @@ class Speaker(private val ctx: Context) {
         fun canSpeak(tag: String) =
             otherVoices && tts.isLanguageAvailable(Locale.forLanguageTag(tag)) >= TextToSpeech.LANG_AVAILABLE
         val silence = SystemClock.elapsedRealtime() - ended
-        val style = Style(store.flag(Store.SHORT, false), !store.flag(Store.NO_EMOJI, false), Logic.sayAs(store.say))
+        val style = SpeechStyle(store.flag(Store.SHORT, false), !store.flag(Store.NO_EMOJI, false), Logic.sayAs(store.say))
         val text = Logic.sentence(a, before.takeIf { silence < 10_000 }, style, ::canSpeak)
         val tag = Logic.language(text)?.takeIf(::canSpeak)
         val speed = store.number(Store.SPEED, 100)

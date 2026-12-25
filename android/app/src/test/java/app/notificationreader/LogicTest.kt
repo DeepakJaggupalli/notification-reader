@@ -31,7 +31,7 @@ class LogicTest {
     )
     @Test fun sentences() = objects("sentences").forEach {
         val voices = strings(it.optJSONArray("voices"))
-        val style = Style(it.optBoolean("short"), !it.optBoolean("noEmoji"), Logic.sayAs(it.optString("saying")))
+        val style = SpeechStyle(it.optBoolean("short"), !it.optBoolean("noEmoji"), Logic.sayAs(it.optString("saying")))
         val before = it.optJSONObject("after")?.let(::announcement)
         assertEquals(it.getString("say"), Logic.sentence(announcement(it), before, style) { tag -> tag in voices })
     }

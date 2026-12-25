@@ -159,10 +159,10 @@ public sealed class Reader : IDisposable
     /// <summary>Reads what is in the notification centre now. Only the app and chat choices apply.</summary>
     public async Task<int?> ReadDrawer()
     {
-        speaker.Stop();
         IReadOnlyList<UserNotification>? all;
         try { all = await Drawer(); }
         catch (Exception e) { Log.Write("ERROR " + e.Message); return null; }
+        speaker.Stop();
         if (all == null) return null;
         var said = new HashSet<Announcement>();
         foreach (var n in all.OrderBy(n => n.CreationTime))
@@ -193,9 +193,14 @@ public sealed class Reader : IDisposable
 
     void Again(Announcement what)
     {
+        NotMissed(what);
+        speaker.Say(what with { Asked = true }, settings);
+    }
+
+    void NotMissed(Announcement what)
+    {
         foreach (var h in recent.Where(h => h.Missed && (h.What.App, h.What.Chat, h.What.Text) == (what.App, what.Chat, what.Text)))
             (h.Missed, h.Why) = (false, null);
-        speaker.Say(what with { Asked = true }, settings);
     }
 
     public void Forget()
@@ -218,9 +223,12 @@ public sealed class Reader : IDisposable
     {
         foreach (var (key, r) in reminders.Where(r => r.Value.Due <= DateTime.Now).Select(r => (r.Key, r.Value)).ToList())
         {
+            var there = known!.Contains(r.Id);
+            if (there && NotNow(important: true) != null) continue; // later, when it may speak again
             reminders.Remove(key);
-            if (known!.Contains(r.Id) && NotNow(important: true) == null)
-                speaker.Say(r.What with { App = "Reminder, " + r.What.App }, settings);
+            if (!there) continue;
+            NotMissed(r.What);
+            speaker.Say(r.What with { App = "Reminder, " + r.What.App }, settings);
         }
     }
 
