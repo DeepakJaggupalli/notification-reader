@@ -13,7 +13,8 @@ Remove-Item $log -ErrorAction SilentlyContinue
 
 # Choices a user could have made: only one app is read, and its Office chat is switched off.
 # This also keeps real messages out of the log when the test runs on someone's own laptop.
-$settings = '{"app":"notification-reader","version":1,"settings":{},"apps":{"default":false,"on":["Test Chat"],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"laptop":{"quietMic":false,"quietLocked":false}}'
+# Do not disturb is ignored at first, because some test computers start with it on.
+$settings = '{"app":"notification-reader","version":1,"settings":{},"apps":{"default":false,"on":["Test Chat"],"off":[]},"chats":{"Test Chat":{"default":true,"on":[],"off":["Office"]}},"laptop":{"quietDnd":false,"quietMic":false,"quietLocked":false}}'
 [IO.File]::WriteAllText((Join-Path $Work 'NotificationReader.settings.json'), $settings)
 
 function Read-Log { if (Test-Path $log) { [IO.File]::ReadAllText($log) } else { '' } }
@@ -106,16 +107,6 @@ try {
   Assert-Never 'CRASH'
   if ($app.HasExited) { throw 'the app stopped by itself' }
 
-  if ($DoNotDisturb) {
-    Set-DoNotDisturb 'On'
-    Send-Toast 'Family' 'Ravi: sent while quiet'
-    Assert-Seen "SKIP ${from}: Do not disturb was on"
-    Assert-Never 'sent while quiet'
-    Set-DoNotDisturb 'Off'
-    Send-Toast 'Family' 'Ravi: sent afterwards'
-    Assert-Seen "SPEAK $from, Family: Ravi: sent afterwards |"
-  }
-
   # Starting it again must not start a second reader.
   $second = Start-Process (Join-Path $Work 'NotificationReader.exe') -PassThru
   if (-not $second.WaitForExit(10000)) { $second.Kill(); throw 'a second copy kept running' }
@@ -125,6 +116,18 @@ try {
   $window = Get-Window
   (Find-Control 'Read my notifications now').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   Assert-Seen 'DRAWER'
+  if ($DoNotDisturb) {
+    Set-DoNotDisturb 'On'
+    Send-Toast 'Family' 'Ravi: read, because the choice is off'
+    Assert-Seen "SPEAK $from, Family: Ravi: read, because the choice is off |"
+    (Find-Control 'Obey Do not disturb').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Send-Toast 'Family' 'Ravi: sent while quiet'
+    Assert-Seen "SKIP ${from}: Do not disturb was on"
+    Assert-Never 'sent while quiet'
+    Set-DoNotDisturb 'Off'
+    Send-Toast 'Family' 'Ravi: sent afterwards'
+    Assert-Seen "SPEAK $from, Family: Ravi: sent afterwards |"
+  }
   (Find-Control 'Read notifications aloud').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
   Send-Toast 'Family' 'Ravi: this one stays quiet'
   Assert-Seen "SKIP ${from}: reading is switched off"
